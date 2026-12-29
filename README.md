@@ -4,7 +4,7 @@
 
 **Logitech G510 / G510s** klavyenin 160×43 tek renkli LCD ekranını ve RGB arka ışığını canlandıran Windows
 uygulaması. Sistem durumu, çalan medya, hava ve piyasa, haberler, oyun FPS'i, Windows bildirimleri ve boştayken
-ekran koruyucu animasyonlar: hepsi tek bir `.exe` içinde.
+ekran koruyucu animasyonlar: hepsi tek bir `.exe` içinde, canlı bir kontrol penceresiyle.
 
 <p align="center">
   <img src="docs/animasyonlar.gif" width="480" alt="LCD animasyonları">
@@ -14,19 +14,41 @@ ekran koruyucu animasyonlar: hepsi tek bir `.exe` içinde.
 
 ## Özellikler
 
-- **7 sayfa:** sistem, medya, RGB, hava & piyasa, haberler, oyun, animasyon
+- **Kontrol penceresi:** LCD'nin canlı görüntüsü, ekrana fareyle çizim, ışık rengi, sayfa yönetimi, grafikler
+- **8 sayfa:** sistem, medya, RGB, hava & piyasa, haberler, internet, oyun, animasyon
 - **Otomatik geçişler:** oyun açılınca oyun sayfası, medya başlayınca medya sayfası, boştayken animasyonlar
 - **Windows bildirimleri** (WhatsApp, Discord, e-posta…) ekranda gösterilir; klavye uygulamanın renginde yanıp söner
 - **Ses seviyesi** göstergesi ve **mikrofon sessiz** uyarısı
-- **17 RGB ışık modu:** gökkuşağı, nefes, sistem yüküne ya da GPU sıcaklığına göre renk, izlenen platformun rengi…
-- **Oyun modu:** oyunun logosu, büyük FPS sayacı, GPU/CPU yük ve sıcaklıkları (MSI Afterburner ile)
+- **G533 kulaklık pili:** yüzde, şarj, bağlantı ve düşük pil uyarısı (LGS ya da G HUB gerekmeden)
+- **18 RGB ışık modu:** kendi rengin, gökkuşağı, nefes, sistem yüküne ya da GPU sıcaklığına göre renk, izlenen platformun rengi…
+- **Oyun modu:** oyunun logosu, FPS, %1 düşük, kare süresi, GPU/CPU yük ve sıcaklıkları (RTSS ve MSI Afterburner ile)
 - **Tepsi simgesi** menüsü ve **otomatik güncelleme**
 - Türkçe arayüz; yönetici izni istemez
+
+## Kontrol penceresi
+
+Tepsi simgesine tıklayınca ya da exe yeniden açılınca gelir. Üstteki ekran klavyedeki LCD'nin aynısıdır ve klavye
+ışığının renginde görünür; altındaki 4 tuşa fareyle basılabilir.
+
+<p>
+  <img src="docs/pencere-durum.png" width="400" alt="Durum sekmesi">
+  <img src="docs/pencere-cizim.png" width="400" alt="Çizim sekmesi">
+</p>
+<p>
+  <img src="docs/pencere-isik.png" width="400" alt="Işık sekmesi">
+  <img src="docs/pencere-sayfalar.png" width="400" alt="Sayfalar sekmesi">
+</p>
+
+- **Durum:** işlemci, ekran kartı, bellek ve internet; son 90 saniyenin grafikleri
+- **Sayfalar:** satıra tıklayınca sayfa LCD'de açılır, anahtarla gizlenir
+- **Işık:** bütün RGB modları ve seçtiğin herhangi bir renk
+- **Çizim:** fareyle çizdiğin klavyede aynı anda görünür; LCD'ye not da gönderilir
+- **Ayarlar:** otomatik geçiş, oyun modu, bildirimler, boşta animasyon, şehir, güncelleme
 
 ## Sayfalar
 
 ### Sistem
-CPU yükü, anlık frekans ve sıcaklık, çekirdek başına çubuklar; NVIDIA GPU sıcaklık/yük/VRAM; saat, RAM ve disk.
+CPU yükü, anlık frekans ve sıcaklık, çekirdek başına çubuklar; NVIDIA GPU sıcaklık/yük/VRAM; saat, RAM, disk ve (açıksa) G533 kulaklığın pili.
 4. tuş en çok CPU kullanan işlemleri gösterir, 3. tuş Görev Yöneticisi'ni açar.
 
 <p>
@@ -67,7 +89,17 @@ Tam ekran bir oyun öndeyken açılır. Bilinen oyunlar (PUBG, CS2, Dota 2, LoL,
 yayıncılar (Steam, Epic, Rockstar, EA, Ubisoft, Battle.net, Xbox…) için LCD'ye özel çizilmiş net logolar;
 diğer oyunlarda exe simgesi küçültülüp titreştirilir.
 
-<img src="docs/6-oyun.png" width="400" alt="Oyun sayfası">
+4. tuş ayrıntıları açar: %1 düşük FPS, kare süresi, VRAM, GPU gücü ve oyunda geçen süre.
+
+<p>
+  <img src="docs/6-oyun.png" width="400" alt="Oyun sayfası">
+  <img src="docs/6b-oyun-ayrinti.png" width="400" alt="Oyun ayrıntıları">
+</p>
+
+### İnternet
+İndirme ve yükleme hızı, TCP gecikmesi, yerel IP ve VPN durumu.
+
+<img src="docs/5b-internet.png" width="400" alt="İnternet sayfası">
 
 ### Ekran üstü katmanlar
 Bildirimler 12 saniye ekranda kalır; ses değişince ortada ses çubuğu belirir. Sayfa değiştirince sayfanın adı ve
@@ -77,7 +109,10 @@ tuş görevleri kısa süre görünür.
   <img src="docs/7-bildirim.png" width="400" alt="Bildirim">
   <img src="docs/8-ses.png" width="400" alt="Ses seviyesi">
 </p>
-<img src="docs/etiket.png" width="400" alt="Sayfa etiketi">
+<p>
+  <img src="docs/9-kulaklik.png" width="400" alt="Kulaklık göstergesi">
+  <img src="docs/etiket.png" width="400" alt="Sayfa etiketi">
+</p>
 
 ### Animasyonlar
 Klavye ve fareye bir süre dokunulmazsa (varsayılan 3 dk) dakikada bir değişen animasyonlar başlar:
@@ -98,7 +133,8 @@ Ekranın altındaki 4 tuş: **1** önceki sayfa, **2** sonraki sayfa, **3 / 4** 
 | RGB | İmleç aşağı | Seçili modu uygula |
 | Hava & Piyasa | Hemen yenile | 3 günlük tahmin |
 | Haberler | Sonraki haber | Haberi tarayıcıda aç |
-| Oyun | Oyun modunu aç/kapat | — |
+| İnternet | Ağ ayarlarını aç | OpenVPN Connect'i aç |
+| Oyun | Oyun modunu aç/kapat | Ayrıntılı ölçümler |
 | Animasyon | Baştan başlat | Sonraki animasyon |
 
 Bildirim ekrandayken herhangi bir tuş önce bildirimi kapatır.
@@ -116,7 +152,8 @@ Süreler `g510_panel.py` başındaki `ARA_SN`, `HABER_SN`, `MANUEL_SN`, `MEDYA_B
 
 1. [Logitech Gaming Software 9.x](https://support.logi.com/) kurulu ve açık olmalı (G HUB değil, LGS).
 2. [Releases](../../releases) sayfasından `G510-Panel.exe` dosyasını indirip bir klasöre koy ve çalıştır.
-3. Windows açılışında başlaması için exe'nin kısayolunu `shell:startup` klasörüne ekle.
+3. Windows açılışında başlaması için exe'nin kısayolunu `shell:startup` klasörüne ekle; pencere
+   açılışta görünmesin diye kısayolun hedefinin sonuna ` --gizli` yaz.
 
 Ayarlar (`ayarlar.json`) ve hata kaydı (`g510_panel.log`) exe'nin yanında tutulur.
 
@@ -130,7 +167,7 @@ tepsi menüsündeki **Güncelle** ile indirip kendini değiştirir.
 - **[MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-cards) + RTSS** açıksa CPU sıcaklığı ve oyunda
   FPS gösterilir (paylaşılan bellekten, yönetici izni olmadan okunur).
 - **NVIDIA sürücüsü** (`nvidia-smi`) GPU paneli için.
-- **Windows konum izni** otomatik şehir için; kapalıysa `SEHIR` sabitine şehir adı yazılabilir.
+- **Windows konum izni** otomatik şehir için; kapalıysa ya da yanlışsa şehir kontrol penceresinden yazılabilir.
 - **Bildirim erişimi** Windows bildirimlerini göstermek için (ilk açılışta Windows sorar).
 
 ## Geliştirme
@@ -147,7 +184,7 @@ Tek exe olarak paketleme:
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --noconsole --name "G510 Panel" --collect-submodules winrt g510_panel.py
+pyinstaller --onefile --noconsole --name "G510 Panel" --icon g510_panel.ico --collect-submodules winrt g510_panel.py
 ```
 
 ### Nasıl çalışır?
@@ -166,8 +203,8 @@ pyinstaller --onefile --noconsole --name "G510 Panel" --collect-submodules winrt
 
 ## Veri kaynakları
 
-Hava: [Open-Meteo](https://open-meteo.com) · Konum adı: [OpenStreetMap Nominatim](https://nominatim.org) ·
-Kur: [Truncgil Finans](https://finans.truncgil.com) · Haberler: BBC Türkçe, Techolay, Webtekno RSS ·
+Hava: [Open-Meteo](https://open-meteo.com), yedek [MET Norway](https://api.met.no) · Konum adı: [OpenStreetMap Nominatim](https://nominatim.org) ·
+Kur: [Truncgil Finans](https://finans.truncgil.com), yedek [ExchangeRate-API](https://www.exchangerate-api.com) · Haberler: BBC Türkçe, Techolay, Webtekno RSS ·
 Oyun logoları: [Simple Icons](https://simpleicons.org) (CC0)
 
 ## Lisans

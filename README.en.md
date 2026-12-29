@@ -4,7 +4,7 @@
 
 A Windows app that brings the 160×43 monochrome LCD and the RGB backlight of the **Logitech G510 / G510s**
 keyboard to life: system stats, now playing, weather and markets, news, in-game FPS, Windows notifications and
-idle screensaver animations — all in a single `.exe`.
+idle screensaver animations — all in a single `.exe`, with a live control window.
 
 <p align="center">
   <img src="docs/animasyonlar.gif" width="480" alt="LCD animations">
@@ -15,19 +15,41 @@ idle screensaver animations — all in a single `.exe`.
 
 ## Features
 
-- **7 pages:** system, media, RGB, weather & markets, news, game, animations
+- **Control window:** live view of the LCD, draw on it with the mouse, lighting color, page management, graphs
+- **8 pages:** system, media, RGB, weather & markets, news, internet, game, animations
 - **Automatic switching:** game page when a game starts, media page when playback starts, animations when idle
 - **Windows notifications** (WhatsApp, Discord, e-mail…) shown on the LCD; the keyboard flashes in the app's color
 - **Volume** overlay and **microphone muted** indicator
-- **17 RGB lighting modes:** rainbow, breathing, color by system load or GPU temperature, the color of the platform you're watching…
-- **Game mode:** the game's logo, a big FPS counter, GPU/CPU load and temperatures (via MSI Afterburner)
+- **G533 headset battery:** percentage, charging, connection and low-battery alerts (no LGS or G HUB needed)
+- **18 RGB lighting modes:** any custom color, rainbow, breathing, color by system load or GPU temperature, the color of the platform you're watching…
+- **Game mode:** the game's logo, FPS, 1% low, frame time, GPU/CPU load and temperatures (via RTSS and MSI Afterburner)
 - **Tray icon** menu and **automatic updates**
 - No administrator rights needed
+
+## Control window
+
+Opens when you click the tray icon or run the exe again. The screen at the top mirrors the keyboard's LCD in the color
+of the keyboard lighting, and the 4 keys below it can be clicked.
+
+<p>
+  <img src="docs/pencere-durum.png" width="400" alt="Status tab">
+  <img src="docs/pencere-cizim.png" width="400" alt="Drawing tab">
+</p>
+<p>
+  <img src="docs/pencere-isik.png" width="400" alt="Lighting tab">
+  <img src="docs/pencere-sayfalar.png" width="400" alt="Pages tab">
+</p>
+
+- **Durum (Status):** CPU, GPU, memory and network with graphs of the last 90 seconds
+- **Sayfalar (Pages):** click a row to show that page on the LCD, use the switch to hide it
+- **Işık (Lighting):** all RGB modes plus any color you pick
+- **Çizim (Drawing):** what you draw with the mouse appears on the keyboard instantly; you can also send a note
+- **Ayarlar (Settings):** automatic switching, game mode, notifications, idle animation, city, updates
 
 ## Pages
 
 ### System
-CPU load, live clock speed and temperature, per-core bars; NVIDIA GPU temperature/load/VRAM; clock, RAM and disk.
+CPU load, live clock speed and temperature, per-core bars; NVIDIA GPU temperature/load/VRAM; clock, RAM, disk and (when on) the G533 headset battery.
 Key 4 shows the top CPU processes, key 3 opens Task Manager.
 
 <p>
@@ -68,7 +90,17 @@ Opens when a full-screen game is in the foreground. Known games (PUBG, CS2, Dota
 publishers (Steam, Epic, Rockstar, EA, Ubisoft, Battle.net, Xbox…) get crisp logos drawn for the LCD;
 for other games the exe icon is downscaled and dithered.
 
-<img src="docs/6-oyun.png" width="400" alt="Game page">
+Key 4 opens the details: 1% low FPS, frame time, VRAM, GPU power and time played.
+
+<p>
+  <img src="docs/6-oyun.png" width="400" alt="Game page">
+  <img src="docs/6b-oyun-ayrinti.png" width="400" alt="Game details">
+</p>
+
+### Internet
+Download and upload speed, TCP latency, local IP and VPN status.
+
+<img src="docs/5b-internet.png" width="400" alt="Internet page">
 
 ### Overlays
 Notifications stay on screen for 12 seconds; a volume bar appears when the volume changes. When you switch pages,
@@ -78,7 +110,10 @@ the page name and its key functions are shown briefly.
   <img src="docs/7-bildirim.png" width="400" alt="Notification">
   <img src="docs/8-ses.png" width="400" alt="Volume">
 </p>
-<img src="docs/etiket.png" width="400" alt="Page label">
+<p>
+  <img src="docs/9-kulaklik.png" width="400" alt="Headset overlay">
+  <img src="docs/etiket.png" width="400" alt="Page label">
+</p>
 
 ### Animations
 When the keyboard and mouse are idle (3 minutes by default), animations start and change every minute:
@@ -99,7 +134,8 @@ The 4 keys below the screen: **1** previous page, **2** next page, **3 / 4** dep
 | RGB | Move cursor down | Apply selected mode |
 | Weather & Markets | Refresh now | 3-day forecast |
 | News | Next headline | Open in browser |
-| Game | Toggle game mode | — |
+| Internet | Open network settings | Open OpenVPN Connect |
+| Game | Toggle game mode | Detailed measurements |
 | Animations | Restart | Next animation |
 
 While a notification is shown, any key dismisses it first.
@@ -117,7 +153,8 @@ Timings can be changed with the `ARA_SN`, `HABER_SN`, `MANUEL_SN` and `MEDYA_BEK
 
 1. [Logitech Gaming Software 9.x](https://support.logi.com/) must be installed and running (LGS, not G HUB).
 2. Download `G510-Panel.exe` from [Releases](../../releases), put it in a folder and run it.
-3. To start it with Windows, put a shortcut to the exe in the `shell:startup` folder.
+3. To start it with Windows, put a shortcut to the exe in the `shell:startup` folder; add ` --gizli` to the
+   end of its target so the window stays hidden at startup.
 
 Settings (`ayarlar.json`) and the log (`g510_panel.log`) are kept next to the exe.
 
@@ -131,7 +168,7 @@ shows a notice, and **Güncelle** (Update) in the tray menu downloads it and rep
 - **[MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-cards) + RTSS** running: CPU temperature and
   in-game FPS (read from shared memory, no admin rights).
 - **NVIDIA driver** (`nvidia-smi`) for the GPU panel.
-- **Windows location permission** for the automatic city; otherwise set a city name in the `SEHIR` constant.
+- **Windows location permission** for the automatic city; otherwise type a city in the control window.
 - **Notification access** to show Windows notifications (Windows asks on first run).
 
 ## Development
@@ -148,7 +185,7 @@ Build a single exe:
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --noconsole --name "G510 Panel" --collect-submodules winrt g510_panel.py
+pyinstaller --onefile --noconsole --name "G510 Panel" --icon g510_panel.ico --collect-submodules winrt g510_panel.py
 ```
 
 ### How it works
@@ -167,8 +204,8 @@ pyinstaller --onefile --noconsole --name "G510 Panel" --collect-submodules winrt
 
 ## Data sources
 
-Weather: [Open-Meteo](https://open-meteo.com) · Place name: [OpenStreetMap Nominatim](https://nominatim.org) ·
-Exchange rates: [Truncgil Finans](https://finans.truncgil.com) · News: BBC Türkçe, Techolay, Webtekno RSS ·
+Weather: [Open-Meteo](https://open-meteo.com), fallback [MET Norway](https://api.met.no) · Place name: [OpenStreetMap Nominatim](https://nominatim.org) ·
+Exchange rates: [Truncgil Finans](https://finans.truncgil.com), fallback [ExchangeRate-API](https://www.exchangerate-api.com) · News: BBC Türkçe, Techolay, Webtekno RSS ·
 Game logos: [Simple Icons](https://simpleicons.org) (CC0)
 
 ## License

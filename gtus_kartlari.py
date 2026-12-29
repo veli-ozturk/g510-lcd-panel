@@ -2,7 +2,7 @@
 
 LGS profilini okur (yalnız okuma), G1-G18 x M1-M3 atamalarını ikonlarla yazar:
   G-tuslari.html                       A4 başvuru kartı + etiketler (tarayıcıdan yazdır)
-  G-tuslari-kart.png, -etiket.png      57 mm termal yazıcı (C9 vb.) için 384 px, siyah-beyaz
+  G-tuslari-kart.png, -etiket.png      57 mm termal yazıcı için 384 px, siyah-beyaz
 Kullanım:  python gtus_kartlari.py [profil adı]
 Profil adı verilmezse varsayılan profil dışında en çok atama yapılmış profil seçilir.
 """

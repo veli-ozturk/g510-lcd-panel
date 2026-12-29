@@ -9,7 +9,8 @@ Tuşlar: 1 = önceki sayfa, 2 = sonraki sayfa, 3/4 = sayfaya özel
 """
 import asyncio, base64, colorsys, ctypes, datetime as dt, email.utils, functools, html, io, json, math, os, queue
 import random, re
-import shutil, struct, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request, webbrowser
+import shutil, socket, struct, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request, webbrowser
+import winreg
 import xml.etree.ElementTree as ET
 from collections import deque
 from itertools import zip_longest
@@ -17,7 +18,7 @@ from itertools import zip_longest
 import psutil
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-SURUM = "1.3.6"
+SURUM = "1.8.0"
 GITHUB_DEPO = "veli-ozturk/g510-lcd-panel"
 DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LCD\x64\LogitechLcd.dll"
 LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"
@@ -25,7 +26,7 @@ LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dl
 KLASOR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 AYAR_DOSYASI = os.path.join(KLASOR, "ayarlar.json")
 KAYIT_DOSYASI = os.path.join(KLASOR, "g510_panel.log")
-SEHIR = ""  # boş: konum Windows'tan otomatik; elle vermek için örn. "İzmir"
+OPENVPN = r"C:\Program Files\OpenVPN Connect\OpenVPNConnect.exe"
 HABER_KAYNAKLARI = [("TÜRKİYE", "BBC Türkçe", "https://feeds.bbci.co.uk/turkce/rss.xml"),
                     ("TEKNOLOJİ", "Techolay", "https://techolay.net/feed/"),
                     ("TEKNOLOJİ", "Webtekno", "https://www.webtekno.com/rss.xml")]
@@ -71,7 +72,7 @@ RGB_MODLAR = [("Gökkuşağı", "dongu", 30), ("Yavaş gökkuşağı", "dongu", 
               ("Beyaz", "sabit", (100, 100, 100)), ("Kırmızı", "sabit", (100, 0, 0)), ("Turuncu", "sabit", (100, 35, 0)),
               ("Sarı", "sabit", (100, 85, 0)), ("Yeşil", "sabit", (0, 100, 0)), ("Camgöbeği", "sabit", (0, 100, 100)),
               ("Mavi", "sabit", (0, 20, 100)), ("Mor", "sabit", (55, 0, 100)), ("Pembe", "sabit", (100, 10, 50)),
-              ("Kapalı (LGS)", "kapali", None)]
+              ("Kapalı (LGS)", "kapali", None), ("Kendi rengim", "ozel", None)]  # sona ekle: sıra ayarlarda saklanıyor
 MARKA_RENKLERI = {"youtube": (100, 0, 0), "netflix": (100, 5, 5), "twitch": (57, 27, 100), "spotify": (11, 84, 38),
                   "x": (100, 100, 100), "instagram": (90, 10, 60), "facebook": (10, 47, 95), "tiktok": (0, 95, 93),
                   "kick": (33, 99, 9), "prime": (0, 66, 88), "disney": (7, 30, 90), "soundcloud": (100, 33, 0),
@@ -88,12 +89,18 @@ OYUN_DEGIL = {"explorer.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.
 veri = {"cpu": 0, "cekirdek": [], "mhz": None, "gpu": None, "ram": 0, "disk": 0, "islemler": [], "medya": None,
         "konum": None, "hava": None, "tahmin": None, "kur": None, "haberler": [], "oyun": None, "oyun_ikon": None,
         "ses": None,
-        "mik_sessiz": False, "guncelleme": None, "cpu_isi": None, "fps": None}
-VARSAYILAN_AYARLAR = {"rgb_mod": 0, "otomatik": True, "oyun_modu": True, "bildirim": True, "bosta_dk": BOSTA_SN // 60}
+        "mik_sessiz": False, "guncelleme": None, "cpu_isi": None, "kare": None, "oyun_basi": None,
+        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None}
+VARSAYILAN_AYARLAR = {"rgb_mod": 0, "otomatik": True, "oyun_modu": True, "bildirim": True, "bosta_dk": BOSTA_SN // 60,
+                     "ozel_renk": [100, 40, 0], "gizli_sayfalar": [],
+                     "sehir": ""}  # sehir boş: konum Windows'tan otomatik; elle vermek için örn. "İzmir"
 ayarlar = dict(VARSAYILAN_AYARLAR)
 rgb = {"renk": [0.0, 0.0, 0.0], "led": None, "aktif": False, "flas": None}
-gorunum = {"rgb_imlec": None, "sistem_detay": False, "hava_tahmin": False,  # sayfa içi durumlar (kaydedilmez)
-           "haber_i": 0, "haber_t": 0.0, "haber_son": 0.0, "ses_bitis": 0.0, "bildirim": None}
+gorunum = {"rgb_imlec": None, "sistem_detay": False, "hava_tahmin": False, "oyun_detay": False,  # sayfa içi durumlar (kaydedilmez)
+           "haber_i": 0, "haber_t": 0.0, "haber_son": 0.0, "ses_bitis": 0.0, "bildirim": None,
+           "kulaklik": None, "sayfa": 0, "lcd": None, "cizim": None}  # lcd: son kare; cizim: pencereden çizilen kare
+pencere_istek = queue.SimpleQueue()  # pencereden gelen ("tus", 0-3) ya da ("sayfa", sıra)
+tepsi = None
 bildirimler = deque(maxlen=5)  # gösterilmeyi bekleyen (uygulama, başlık, metin)
 komutlar = queue.SimpleQueue()
 yenile = threading.Event()
@@ -111,6 +118,10 @@ def ayar_yukle():
         if type(ayarlar.get(anahtar)) is not type(varsayilan):
             ayarlar[anahtar] = varsayilan
     ayarlar["rgb_mod"] %= len(RGB_MODLAR)
+    if len(ayarlar["ozel_renk"]) != 3 or not all(type(v) in (int, float) and 0 <= v <= 100 for v in ayarlar["ozel_renk"]):
+        ayarlar["ozel_renk"] = VARSAYILAN_AYARLAR["ozel_renk"]
+    if all(sayfa[1] in ayarlar["gizli_sayfalar"] for sayfa in SAYFALAR):  # en az bir sayfa açık kalmalı
+        ayarlar["gizli_sayfalar"] = []
 
 
 def ayar_kaydet():
@@ -148,12 +159,13 @@ class CpuFrekans:
 
 
 def gpu_oku():
-    """NVIDIA: (sıcaklık °C, yük %, VRAM kullanılan MB, VRAM toplam MB); yoksa None."""
+    """NVIDIA: (sıcaklık °C, yük %, VRAM kullanılan MB, VRAM toplam MB, güç W ya da None); yoksa None."""
     try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total",
+        r = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw",
                             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
                            creationflags=subprocess.CREATE_NO_WINDOW)  # pythonw altında konsol penceresi açılmasın
-        return tuple(float(v) for v in r.stdout.splitlines()[0].split(","))
+        *temel, guc = r.stdout.splitlines()[0].split(",")
+        return (*(float(v) for v in temel), float(guc) if "N/A" not in guc else None)
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
         return None
 
@@ -197,12 +209,15 @@ def olcum_dongusu():
         if tur % 2 == 0:
             veri["gpu"] = gpu_oku()
         ab = afterburner_oku()
-        veri["cpu_isi"], veri["fps"] = ab.get("CPU temperature"), ab.get("Framerate")
+        veri["cpu_isi"] = ab.get("CPU temperature")
+        veri["ag_hiz"] = ag_hizi()
         if gorunum["sistem_detay"]:
             veri["islemler"] = en_yogun_islemler()
         try:
             oyun = tam_ekran_oyun()
-            anahtar = oyun_anahtari(*oyun) if oyun else None
+            anahtar = oyun_anahtari(*oyun[:2]) if oyun else None
+            veri["kare"] = rtss_oku(oyun[2]) if oyun else None
+            veri["oyun_basi"] = oyun[3] if oyun else None
             veri["oyun_ikon"] = (gomulu_ikon(anahtar) if anahtar else oyun_ikonu(oyun[1]) if oyun[1] else None
                                  ) if oyun else None
             veri["oyun"] = OYUN_ADLARI.get(anahtar, oyun[0]) if oyun else None
@@ -228,8 +243,8 @@ _u32.GetWindowRect.argtypes = _u32.GetMonitorInfoW.argtypes = _u32.GetWindowThre
 
 
 def tam_ekran_oyun():
-    """Öndeki pencere bulunduğu ekranı tamamen kaplıyorsa ve OYUN_DEGIL'de değilse (ad, exe yolu ya da None),
-    yoksa None. Hile korumalı oyunlar exe yolunu okumaya izin vermeyebilir."""
+    """Öndeki pencere bulunduğu ekranı tamamen kaplıyorsa ve OYUN_DEGIL'de değilse
+    (ad, exe yolu ya da None, pid, açılış zamanı), yoksa None. Hile korumalı oyunlar exe yolunu okumaya izin vermeyebilir."""
     h = _u32.GetForegroundWindow()
     p, m = _Dikdortgen(), _MonitorBilgi()
     m.boyut = ctypes.sizeof(m)
@@ -243,7 +258,7 @@ def tam_ekran_oyun():
     _u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
     try:
         islem = psutil.Process(pid.value)
-        ad = islem.name()
+        ad, acilis = islem.name(), islem.create_time()
     except psutil.Error:
         return None
     if ad.lower() in OYUN_DEGIL or pid.value == os.getpid():
@@ -252,7 +267,7 @@ def tam_ekran_oyun():
         exe = islem.exe()
     except psutil.Error:
         exe = None
-    return os.path.splitext(ad)[0], exe
+    return os.path.splitext(ad)[0], exe, pid.value, acilis
 
 
 _oyun_ikonlari = {}  # exe yolu -> 32x32 tek renkli ikon ya da None (çıkarılamadı); her oyun için bir kez
@@ -331,13 +346,16 @@ _k32 = ctypes.windll.kernel32
 _k32.OpenFileMappingW.restype = _k32.MapViewOfFile.restype = ctypes.c_void_p
 _k32.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
 _k32.UnmapViewOfFile.argtypes = _k32.CloseHandle.argtypes = [ctypes.c_void_p]
+_k32.CreateEventW.restype = ctypes.c_void_p
+_k32.SetEvent.argtypes = [ctypes.c_void_p]
+_k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 
 
 def afterburner_oku():
     """MSI Afterburner'ın paylaşılan belleğindeki ölçümler {ad: değer}; Afterburner kapalıysa {}.
     Ryzen sıcaklığı sürücü ister: Afterburner yönetici olarak okur, biz yönetici olmadan buradan alırız.
     Düzen: SDK/Include/MAHMSharedMemory.h (başlık: imza 'MAHM', sürüm, başlık boyu, kayıt sayısı, kayıt boyu;
-    kayıtta ad 260 bayt ilk alan, değer 1300. bayttaki float). 'Framerate' yalnız RTSS bir oyunu izlerken vardır."""
+    kayıtta ad 260 bayt ilk alan, değer 1300. bayttaki float)."""
     h = _k32.OpenFileMappingW(0x0004, False, "MAHMSharedMemory")  # FILE_MAP_READ
     if not h:
         return {}
@@ -360,6 +378,114 @@ def afterburner_oku():
             _k32.UnmapViewOfFile(adres)
     finally:
         _k32.CloseHandle(h)
+
+
+def kare_ozeti(sureler):
+    """Kare süreleri (µs) -> (%1 düşük FPS, son kare süresi ms). %1 düşük: en yavaş %1'lik karelerin ortalaması."""
+    en_yavas = sorted(sureler, reverse=True)[:max(len(sureler) // 100, 1)]
+    return 1e6 * len(en_yavas) / sum(en_yavas), sureler[-1] / 1000
+
+
+def rtss_oku(pid):
+    """RTSS'in pid için ölçtüğü (FPS, %1 düşük FPS, kare süresi ms); izlemiyorsa ya da 2 sn'dir kare yoksa None.
+    Afterburner'ın 'Framerate' kaydı her kurulumda paylaşılmıyor, o yüzden doğrudan RTSS'ten okunur.
+    Düzen: RTSS SDK/Include/RTSSSharedMemory.h (v2.5+: 924. baytta son 1024 karenin süresi, ardından yazma konumu)."""
+    h = _k32.OpenFileMappingW(0x0004, False, "RTSSSharedMemoryV2")
+    if not h:
+        return None
+    try:
+        adres = _k32.MapViewOfFile(h, 0x0004, 0, 0, 0)
+        if not adres:
+            return None
+        try:
+            imza, surum, boyut, bas, sayi = struct.unpack("<5I", ctypes.string_at(adres, 20))
+            if imza != 0x52545353 or surum < 0x20005 or boyut < 5024:  # 'RTSS'
+                return None
+            for i in range(min(sayi, 256)):
+                yer = adres + bas + i * boyut
+                if struct.unpack("<I", ctypes.string_at(yer, 4))[0] != pid:
+                    continue
+                kayit = ctypes.string_at(yer, 5024)
+                t0, t1, kare = struct.unpack_from("<3I", kayit, 268)
+                if t1 <= t0 or not kare or (_k32.GetTickCount() - t1) & 0xFFFFFFFF > 2000:
+                    return None
+                *tampon, konum = struct.unpack_from("<1025I", kayit, 924)
+                konum %= 1024
+                sureler = [v for v in tampon[konum:] + tampon[:konum] if v]  # eskiden yeniye
+                if not sureler:
+                    return None
+                return (kare * 1000 / (t1 - t0), *kare_ozeti(sureler))
+            return None
+        finally:
+            _k32.UnmapViewOfFile(adres)
+    finally:
+        _k32.CloseHandle(h)
+
+
+def ag_adaptorleri():
+    """Açık ağ adaptörleri [(ad, VPN mi)]. psutil açıklamayı vermiyor; OpenVPN adaptörü adından tanınmayabilir."""
+    boy = ctypes.c_ulong(65536)
+    tampon = ctypes.create_string_buffer(boy.value)
+    # 0 = AF_UNSPEC, 0xF = yalnız ad/açıklama (adres listeleri atlanır)
+    if ctypes.windll.iphlpapi.GetAdaptersAddresses(0, 0xF, None, tampon, ctypes.byref(boy)):
+        return []
+    liste, adres = [], ctypes.addressof(tampon)
+    while adres:  # IP_ADAPTER_ADDRESSES_LH (x64) alan konumları
+        aciklama, ad = (ctypes.wstring_at(ctypes.c_void_p.from_address(adres + k).value) for k in (64, 72))
+        tur, durum = (ctypes.c_ulong.from_address(adres + k).value for k in (100, 104))
+        if durum == 1 and tur != 24:  # açık ve loopback değil
+            liste.append((ad, vpn_mi(f"{ad} {aciklama}", tur)))
+        adres = ctypes.c_void_p.from_address(adres + 8).value
+    return liste
+
+
+def vpn_mi(metin, tur=6):
+    metin = metin.lower()
+    return tur == 23 or any(a in metin for a in ("vpn", "tap-", "wintun", "wireguard", "tailscale", "zerotier"))  # 23 = PPP
+
+
+_ag_onceki = {}
+
+
+def ag_hizi():
+    """(indirme, yükleme) bayt/sn. VPN trafiği fiziksel adaptörden de geçtiği için VPN adaptörleri sayılmaz."""
+    adaptorler, simdi = ag_adaptorleri(), time.monotonic()
+    veri["vpn"] = any(vpn for _, vpn in adaptorler)
+    sayac = psutil.net_io_counters(pernic=True)
+    yeni = {ad: (simdi, sayac[ad].bytes_recv, sayac[ad].bytes_sent) for ad, vpn in adaptorler if not vpn and ad in sayac}
+    inen = giden = 0
+    for ad, (t, a, g) in yeni.items():
+        if ad in _ag_onceki and t > _ag_onceki[ad][0]:
+            t0, a0, g0 = _ag_onceki[ad]
+            inen += max(a - a0, 0) / (t - t0)  # sayaç adaptör yeniden açılınca sıfırlanır
+            giden += max(g - g0, 0) / (t - t0)
+    _ag_onceki.clear()
+    _ag_onceki.update(yeni)
+    return inen, giden
+
+
+def gecikme_dongusu():
+    """Sunucuya TCP bağlanma süresi (ms). ICMP ping bazı ağlarda engelli olduğu için kullanılmıyor."""
+    while True:
+        sureler = []
+        for sunucu in ("1.1.1.1", "1.1.1.1", "1.1.1.1", "8.8.8.8"):
+            if sunucu == "8.8.8.8" and sureler:  # yedek: tek sunucunun yanıt vermemesi kopma sayılmasın
+                break
+            try:
+                bas = time.perf_counter()
+                with socket.create_connection((sunucu, 443), 2) as s:
+                    sureler.append((time.perf_counter() - bas) * 1000)
+                    veri["ag_ip"] = s.getsockname()[0]
+            except OSError:
+                pass
+        veri["gecikme"] = min(sureler) if sureler else None
+        time.sleep(5)
+
+
+def hiz_metni(bayt):
+    if bayt >= 1e6:
+        return f"{bayt / 1e6:.1f} MB/s".replace(".", ",")
+    return f"{bayt / 1e3:.0f} KB/s"
 
 
 def bildirim_rengi(uygulama):
@@ -420,6 +546,116 @@ def ses_dongusu():
             tur = 0
             time.sleep(5)
         time.sleep(0.15)
+
+
+# ---------- G533 kulaklık pili (HID++ ile doğrudan alıcıdan; LGS ya da G HUB gerekmez) ----------
+HID_ARAYUZ = "{4d1e55b2-f16f-11cf-88cb-001111000030}"
+PIL_EGRISI = ((3500, 0), (3579, 2), (3646, 5), (3671, 10), (3717, 20), (3751, 30), (3778, 40), (3811, 50),
+              (3859, 60), (3922, 70), (3989, 80), (4067, 90), (4186, 100))  # mV -> %, lityum pil için yaklaşık
+
+PIL_UYARI = (20, 10)  # % bu değerlere inince birer kez uyarılır
+KULAKLIK_SN = 3  # kulaklık göstergesinin ekranda kalma süresi
+
+
+class _Overlapped(ctypes.Structure):
+    _fields_ = [("ic", ctypes.c_size_t * 2), ("konum", ctypes.c_uint64), ("olay", ctypes.c_void_p)]
+
+
+def pil_coz(y):
+    """ADC yanıtı -> (yüzde, şarjda mı); ölçüm geçersizse (kulaklık kapalı) None."""
+    if not y or not y[6] & 1:
+        return None
+    mv = y[4] << 8 | y[5]
+    for (v0, p0), (v1, p1) in zip(PIL_EGRISI, PIL_EGRISI[1:]):
+        if mv <= v1:
+            return max(0, round(p0 + (p1 - p0) * (mv - v0) / (v1 - v0))), bool(y[6] & 2)
+    return 100, bool(y[6] & 2)
+
+
+def g533_yolu():
+    """Takılı G533 alıcısının uzun HID++ arayüzü (MI_03, Col03)."""
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"SYSTEM\CurrentControlSet\Control\DeviceClasses\{HID_ARAYUZ}") as k:
+        for i in range(winreg.QueryInfoKey(k)[0]):
+            ad = winreg.EnumKey(k, i)
+            if "vid_046d&pid_0a66&mi_03&col03" in ad.lower():
+                yield "\\\\?\\" + ad[4:]  # "##?#HID#..." -> "\\\\?\\HID#..."
+
+
+def g533_pili():
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = k32.CreateEventW.restype = ctypes.c_void_p
+    for yol in g533_yolu():
+        h = k32.CreateFileW(yol, 0xC0000000, 3, None, 3, 0x40000000, None)  # okuma+yazma, paylaşımlı, OVERLAPPED
+        if h != ctypes.c_void_p(-1).value:
+            break
+    else:
+        return None  # alıcı takılı değil
+    h = ctypes.c_void_p(h)
+    olay = ctypes.c_void_p(k32.CreateEventW(None, True, False, None))
+
+    def aktar(islev, tampon):  # 1 sn'de bitmezse iptal: kulaklık kapalıyken yanıt gelmeyebilir
+        o, n = _Overlapped(olay=olay.value), ctypes.c_ulong()
+        if not islev(h, tampon, 20, None, ctypes.byref(o)) and ctypes.get_last_error() != 997:  # ERROR_IO_PENDING
+            return False
+        if k32.WaitForSingleObject(olay, 1000):
+            k32.CancelIoEx(h, ctypes.byref(o))
+        return bool(k32.GetOverlappedResult(h, ctypes.byref(o), ctypes.byref(n), True)) and n.value > 0
+
+    def sor(ozellik, islev, *veri_):
+        if not aktar(k32.WriteFile, bytes([0x11, 0xFF, ozellik, islev, *veri_]).ljust(20, b"\0")):
+            return None
+        for _ in range(10):  # araya kulaklığın başka bildirimleri girebilir
+            y = ctypes.create_string_buffer(20)
+            if not aktar(k32.ReadFile, y):
+                return None
+            if y.raw[2:4] == bytes([ozellik, islev]):
+                return y.raw
+            if y.raw[2:5] == bytes([0xFF, ozellik, islev]):  # HID++ hatası
+                return None
+
+    try:
+        y = sor(0, 0x0A, 0x1F, 0x20)  # 0x1F20 (ADC ölçümü) özelliğinin sırası; 0xA = bizim yanıt etiketimiz
+        return pil_coz(sor(y[4], 0x0A)) if y and y[4] else None
+    finally:
+        k32.CloseHandle(olay)
+        k32.CloseHandle(h)
+
+
+def kulaklik_olayi(durum, pil):
+    """Yeni pil okumasını duruma işler; gösterilecek mesajı ya da None döndürür. İlk okumada sessizdir."""
+    if not pil:
+        durum["kayip"] += 1
+        if durum["kayip"] < 2:  # tek yanıtsız okuma kopma sayılmaz
+            return None
+        onceki, durum["pil"], durum["bagli"] = durum["bagli"], None, False
+        return "Bağlantı koptu" if onceki else None
+    onceki, sarjdaydi = durum["bagli"], bool(durum["pil"] and durum["pil"][1])
+    durum.update(kayip=0, pil=pil, bagli=True)
+    yuzde, sarjda = pil
+    if sarjda or yuzde > PIL_UYARI[0] + 5:  # sınırda oynayan değer uyarıyı tekrarlamasın
+        durum["uyari"] = 101
+    esik = min((e for e in PIL_UYARI if yuzde <= e), default=101)
+    if not sarjda and esik < durum["uyari"]:
+        durum["uyari"] = esik
+        return "Pil azaldı"
+    if onceki is False:
+        return "Kulaklık bağlandı"
+    return "Şarj oluyor" if onceki and sarjda and not sarjdaydi else None
+
+
+def pil_dongusu():
+    durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
+    while True:
+        try:
+            pil = g533_pili()
+        except Exception as e:
+            print("pil:", e)
+            pil = None
+        mesaj = kulaklik_olayi(durum, pil)
+        veri["pil"] = durum["pil"]
+        if mesaj:
+            gorunum["kulaklik"] = (mesaj, durum["pil"], time.monotonic() + KULAKLIK_SN)
+        time.sleep(5)
 
 
 # ---------- güncelleme (GitHub sürümleri) ----------
@@ -492,7 +728,7 @@ def guncellemeyi_bitir(eski):
     else:
         print("güncelleme: eski exe değiştirilemedi")
         return
-    subprocess.Popen([eski])
+    subprocess.Popen([eski, "--gizli"])
 
 
 def rgb_hedef(t):
@@ -500,6 +736,8 @@ def rgb_hedef(t):
     _, tur, p = RGB_MODLAR[ayarlar["rgb_mod"]]
     if tur == "sabit":
         return p
+    if tur == "ozel":
+        return tuple(ayarlar["ozel_renk"])
     if tur == "nefes":  # 4 saniyelik yavaş nefes, hiç tam sönmeden
         parlaklik = 0.1 + 0.9 * (1 - math.cos(t * math.pi / 2)) / 2
         return tuple(v * parlaklik for v in p)
@@ -577,9 +815,16 @@ def hava_ikonu(kod, gunduz=True):  # WMO kodu -> HAVA_IKONLARI anahtarı
 
 
 def http_oku(url):
+    """Geçici hatada (5xx, kopan bağlantı) 2 sn sonra bir kez daha dener."""
     istek = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 g510-panel"})
-    with urllib.request.urlopen(istek, timeout=10) as r:
-        return r.read()
+    for deneme in range(2):
+        try:
+            with urllib.request.urlopen(istek, timeout=10) as r:
+                return r.read()
+        except OSError as e:
+            if deneme or getattr(e, "code", 500) < 500:
+                raise
+            time.sleep(2)
 
 
 def http_json(url):
@@ -630,10 +875,10 @@ async def _windows_konumu():
 
 
 def konum_bul():
-    """(enlem, boylam, ad). SEHIR boşsa Windows konum servisinden (Wi-Fi/IP), adı OpenStreetMap'ten."""
-    if SEHIR:
-        g = http_json("https://geocoding-api.open-meteo.com/v1/search?count=1&language=tr&name=" + urllib.parse.quote(SEHIR))
-        return g["results"][0]["latitude"], g["results"][0]["longitude"], SEHIR
+    """(enlem, boylam, ad). Ayarlarda şehir yoksa Windows konum servisinden (Wi-Fi/IP), adı OpenStreetMap'ten."""
+    if sehir := ayarlar["sehir"].strip():
+        g = http_json("https://geocoding-api.open-meteo.com/v1/search?count=1&language=tr&name=" + urllib.parse.quote(sehir))
+        return g["results"][0]["latitude"], g["results"][0]["longitude"], sehir
     enlem, boylam = asyncio.run(_windows_konumu())
     a = http_json("https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&accept-language=tr"
                   f"&lat={enlem:.3f}&lon={boylam:.3f}").get("address", {})
@@ -651,34 +896,94 @@ def kur_oku(metin):
         return tuple(re.search(rf'"{a}":\{{[^}}]*?"Satış":"([^"]+)"', metin).group(1) for a in anahtarlar)
 
 
+def kur_yedek():
+    """Truncgil yanıt vermezse dolar ve euro; altın bu kaynakta yok, son bilinen değer kalır."""
+    k = http_json("https://open.er-api.com/v6/latest/USD")["rates"]
+    altin = veri["kur"][2] if veri["kur"] else "-"
+    return tuple(f"{v:.2f}".replace(".", ",") for v in (k["TRY"], k["TRY"] / k["EUR"])) + (altin,)
+
+
+def hava_open_meteo(enlem, boylam):
+    """(veri["hava"], veri["tahmin"])"""
+    h = http_json(f"https://api.open-meteo.com/v1/forecast?latitude={enlem}&longitude={boylam}"
+                  "&current=temperature_2m,weather_code,wind_speed_10m,is_day"
+                  "&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=4")
+    c, d = h["current"], h["daily"]
+    return ((round(c["temperature_2m"]), hava_metni(c["weather_code"]), round(d["temperature_2m_max"][0]),
+             round(d["temperature_2m_min"][0]), round(c["wind_speed_10m"]), hava_ikonu(c["weather_code"], c.get("is_day", 1))),
+            [(GUNLER[dt.date.fromisoformat(g).weekday()], round(mx), round(mn), hava_ikonu(k))
+             for g, mx, mn, k in zip(d["time"], d["temperature_2m_max"], d["temperature_2m_min"], d["weather_code"])][1:])
+
+
+def met_kodu(sembol):  # MET Norway sembolü -> WMO kodu
+    for metin, kod in (("thunder", 95), ("snowshowers", 85), ("sleetshowers", 85), ("snow", 73), ("sleet", 73),
+                       ("rainshowers", 80), ("rain", 63), ("fog", 45), ("partlycloudy", 2), ("cloudy", 3), ("fair", 1)):
+        if metin in sembol:
+            return kod
+    return 0
+
+
+def met_coz(j):
+    """MET Norway yanıtı -> hava_open_meteo ile aynı biçim."""
+    # shortcut: bugünün en yüksek/en düşüğü yalnız kalan saatlerden, gün başı da gerekirse geçmişi sakla
+    seri = [(dt.datetime.fromisoformat(z["time"].replace("Z", "+00:00")).astimezone(), z["data"])
+            for z in j["properties"]["timeseries"]]
+    gunler = {}
+    for zaman, v in seri:
+        gunler.setdefault(zaman.date(), []).append((zaman, v))
+
+    def sembol(v):
+        return next((v[a]["summary"]["symbol_code"] for a in ("next_1_hours", "next_6_hours", "next_12_hours") if a in v), "")
+
+    def ozet(gun):
+        isi = [v["instant"]["details"]["air_temperature"] for _, v in gun]
+        ogle = min(gun, key=lambda g: abs(g[0].hour - 12))[1]
+        return round(max(isi)), round(min(isi)), hava_ikonu(met_kodu(sembol(ogle)))
+
+    an, bugun = seri[0][1], ozet(gunler[seri[0][0].date()])
+    ayrinti, kod = an["instant"]["details"], met_kodu(sembol(an))
+    return ((round(ayrinti["air_temperature"]), hava_metni(kod), bugun[0], bugun[1], round(ayrinti["wind_speed"] * 3.6),
+             hava_ikonu(kod, "night" not in sembol(an))),
+            [(GUNLER[g.weekday()], *ozet(gunler[g])) for g in sorted(gunler)[1:4]])
+
+
+def hava_met(enlem, boylam):
+    return met_coz(http_json(f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={enlem:.2f}&lon={boylam:.2f}"))
+
+
+def ilk_calisan(ad, *kaynaklar):
+    """Kaynakları sırayla dener; hepsi hata verirse None."""
+    for kaynak in kaynaklar:
+        try:
+            return kaynak()
+        except Exception as e:
+            print(f"{ad} alınamadı:", e)
+    return None
+
+
 def internet_dongusu():
-    konum = None
+    """Hava ve kur 15 dk'da bir; alınamayan 1 dk sonra (yalnız o) yeniden denenir. Hava sayfasında 3. tuş hemen yeniler."""
+    konum, hava_vakti, kur_vakti = None, 0, 0
     while True:
-        hata = False
-        try:
+        simdi = time.monotonic()
+        if simdi >= hava_vakti:
             if konum is None or yenile.is_set():
-                konum = konum_bul()
-                veri["konum"] = konum[2]
-            h = http_json(f"https://api.open-meteo.com/v1/forecast?latitude={konum[0]}&longitude={konum[1]}"
-                          "&current=temperature_2m,weather_code,wind_speed_10m,is_day"
-                          "&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=4")
-            c, d = h["current"], h["daily"]
-            veri["hava"] = (round(c["temperature_2m"]), hava_metni(c["weather_code"]),
-                            round(d["temperature_2m_max"][0]), round(d["temperature_2m_min"][0]), round(c["wind_speed_10m"]),
-                            hava_ikonu(c["weather_code"], c.get("is_day", 1)))
-            veri["tahmin"] = [(GUNLER[dt.date.fromisoformat(g).weekday()], round(mx), round(mn), hava_ikonu(k))
-                              for g, mx, mn, k in zip(d["time"], d["temperature_2m_max"], d["temperature_2m_min"],
-                                                      d["weather_code"])][1:]
-        except Exception as e:
-            print("hava alınamadı:", e)
-            hata = True
-        try:
-            veri["kur"] = kur_oku(http_oku("https://finans.truncgil.com/today.json").decode("utf-8", "replace"))
-        except Exception as e:
-            print("kur alınamadı:", e)
-            hata = True
+                if yeni := ilk_calisan("konum", konum_bul):
+                    konum = yeni
+                    veri["konum"] = konum[2]
+            sonuc = konum and ilk_calisan("hava", lambda: hava_open_meteo(*konum[:2]), lambda: hava_met(*konum[:2]))
+            if sonuc:
+                veri["hava"], veri["tahmin"] = sonuc
+            hava_vakti = time.monotonic() + (900 if sonuc else 60)
+        if simdi >= kur_vakti:
+            kur = ilk_calisan("kur", lambda: kur_oku(http_oku("https://finans.truncgil.com/today.json").decode("utf-8", "replace")),
+                              kur_yedek)
+            if kur:
+                veri["kur"] = kur
+            kur_vakti = time.monotonic() + (900 if kur else 60)
         yenile.clear()
-        yenile.wait(60 if hata else 900)  # 15 dk'da bir (hatada 1 dk sonra) ya da hava sayfasında 3. tuşla hemen
+        if yenile.wait(max(min(hava_vakti, kur_vakti) - time.monotonic(), 0)):
+            hava_vakti = kur_vakti = 0
 
 
 def pencere_basliklari():
@@ -875,6 +1180,12 @@ def ikon_rgb(d, x, y, r):
         d.ellipse(kutu, outline=r)
 
 
+def ikon_internet(d, x, y, r):  # dünya
+    d.ellipse((x + 1, y + 1, x + 14, y + 14), outline=r)
+    d.ellipse((x + 5, y + 1, x + 10, y + 14), outline=r)
+    d.line((x + 1, y + 7, x + 14, y + 7), fill=r)
+
+
 def ikon_hava(d, x, y, r):
     d.ellipse((x + 1, y + 6, x + 8, y + 13), fill=r)
     d.ellipse((x + 5, y + 3, x + 13, y + 11), fill=r)
@@ -935,7 +1246,7 @@ def ikon_soundcloud(d, x, y, r):
 
 
 def ikon_robot(d, x, y, r):
-    """Antenli, papyonlu uşak robot (uygulamanın simgesi)."""
+    """Uygulamanın simgesi: antenli, papyonlu uşak robot."""
     d.rectangle((x + 7, y, x + 8, y + 1), fill=r)  # anten ucu
     d.line((x + 7, y + 2, x + 7, y + 3), fill=r)
     d.rounded_rectangle((x + 2, y + 4, x + 13, y + 10), radius=2, outline=r)
@@ -1093,7 +1404,10 @@ def sayfa_sistem(img, d, t):
     # saat, RAM, disk
     panel(d, 114, W - 1, dt.datetime.now().strftime("%H:%M:%S"))
     olcu_satiri(d, 116, 12, "RAM", veri["ram"], 42)
-    olcu_satiri(d, 116, 27, "C:", veri["disk"], 42)
+    if veri["pil"] and t % 10 >= 5:  # kulaklık açıksa disk ile 5'er sn dönüşümlü
+        olcu_satiri(d, 116, 27, "Şarj" if veri["pil"][1] else "Pil", veri["pil"][0], 42)
+    else:
+        olcu_satiri(d, 116, 27, "C:", veri["disk"], 42)
 
 
 def sayfa_medya(img, d, t):
@@ -1229,19 +1543,50 @@ def sayfa_haber(img, d, t):
             yazi(d, (0, 12 + i * 14), s)
 
 
+def sayfa_internet(img, d, t):
+    panel(d, 0, W - 1, "İnternet")
+    vpn = "VPN açık" if veri["vpn"] else "VPN kapalı"
+    yazi(d, (W - 3 - FONT_KUCUK.getlength(vpn), 0), vpn, FONT_KUCUK, renk=0)
+    for x, ok, hiz in zip((4, 84), "↓↑", veri["ag_hiz"] or (0, 0)):
+        yazi(d, (x, 11), f"{ok} {hiz_metni(hiz)}")
+    if veri["gecikme"] is None:
+        yazi(d, (4, 27), "Bağlantı yok")
+        return
+    yazi(d, (4, 27), f"Ping {veri['gecikme']:.0f} ms")
+    yazi(d, (W - 4 - FONT_KUCUK.getlength(veri["ag_ip"]), 29), veri["ag_ip"], FONT_KUCUK)
+
+
+def oyun_ayrintisi(d):
+    """Oyun sayfasının 4. tuşla açılan hali: FPS ve %1 düşük solda; kare süresi, VRAM ve GPU gücü sağda."""
+    kare, g = veri["kare"], veri["gpu"]
+    yazi(d, (4, 9), f"{kare[0]:.0f}" if kare else "--", FONT_BUYUK)
+    yazi(d, (5, 32), f"%1 düşük {kare[1]:.0f}" if kare else "FPS yok", FONT_KUCUK)
+    satirlar = (("Kare", f"{kare[2]:.1f} ms".replace(".", ",") if kare else "-"),
+                ("VRAM", f"{g[2] / 1024:.1f}/{g[3] / 1024:.0f} GB".replace(".", ",") if g else "-"),
+                ("GPU", f"{g[4]:.0f} W" if g and g[4] is not None else "-"))
+    for i, (ad, deger) in enumerate(satirlar):
+        yazi(d, (72, 11 + i * 10), ad, FONT_KUCUK)
+        yazi(d, (W - 4 - FONT_KUCUK.getlength(deger), 11 + i * 10), deger, FONT_KUCUK)
+
+
 def sayfa_oyun(img, d, t):
     """Tam ekran oyun: solda oyunun ikonu, büyük FPS (yoksa GPU sıcaklığı), GPU ve CPU yükü ile sıcaklıkları."""
     saat = dt.datetime.now().strftime("%H:%M")
+    if gorunum["oyun_detay"] and veri["oyun_basi"]:
+        dk = int(time.time() - veri["oyun_basi"]) // 60
+        saat = f"{dk // 60} sa {dk % 60} dk  {saat}" if dk >= 60 else f"{dk} dk  {saat}"
     ad = veri["oyun"] or "Oyun modu"
     while ad and FONT_KUCUK.getlength(ad) > W - FONT_KUCUK.getlength(saat) - 12:
         ad = ad[:-1]
     panel(d, 0, W - 1, ad)
     yazi(d, (W - 3 - FONT_KUCUK.getlength(saat), 0), saat, FONT_KUCUK, renk=0)
+    if gorunum["oyun_detay"]:
+        return oyun_ayrintisi(d)
     if veri["oyun_ikon"]:
         img.paste(veri["oyun_ikon"], (2, 11))
     else:
         ikon_oyun(d, 10, 19, 255)
-    g, fps, cpu_isi = veri["gpu"], veri["fps"], veri["cpu_isi"]
+    g, fps, cpu_isi = veri["gpu"], veri["kare"][0] if veri["kare"] else None, veri["cpu_isi"]
     if fps is not None:  # RTSS oyunu izliyor
         yazi(d, (38, 9), f"{fps:.0f}", FONT_BUYUK)
         yazi(d, (40, 33), "FPS", FONT_KUCUK)
@@ -1284,6 +1629,22 @@ def ses_ciz(d, ses):
         d.rectangle((33, 19, 33 + round(81 * seviye / 100), 23), fill=0)
     metin = f"{seviye}%"
     yazi(d, (145 - FONT.getlength(metin), 14), metin, renk=0)
+
+
+def kulaklik_ciz(d, mesaj, pil):
+    """Kulaklık bağlanınca, kopunca, şarja takılınca ya da pili azalınca ortada beliren gösterge."""
+    d.rounded_rectangle((10, 6, 150, 36), radius=5, fill=0)
+    d.rounded_rectangle((11, 7, 149, 35), radius=4, fill=255)
+    d.arc((17, 12, 33, 30), 180, 360, fill=0, width=2)  # kulaklık
+    d.rectangle((16, 21, 20, 29), fill=0)
+    d.rectangle((30, 21, 34, 29), fill=0)
+    yazi(d, (40, 8 if pil else 14), mesaj, renk=0)
+    if pil:
+        metin = f"{pil[0]}%"
+        yazi(d, (146 - FONT_KUCUK.getlength(metin), 22), metin, FONT_KUCUK, renk=0)
+        d.rectangle((40, 24, 118, 31), outline=0)
+        if pil[0]:
+            d.rectangle((42, 26, 42 + round(74 * pil[0] / 100), 29), fill=0)
 
 
 def mikrofon_isareti(d):
@@ -1553,9 +1914,24 @@ SAYFALAR = [(sayfa_sistem, "Sistem", ikon_sistem, "3: Görev Yöneticisi   4: i�
             (sayfa_rgb, "RGB", ikon_rgb, "3: aşağı   4: seç"),
             (sayfa_hava, "Hava & Piyasa", ikon_hava, "3: yenile   4: 3 günlük"),
             (sayfa_haber, "Haberler", ikon_haber, "3: sonraki   4: tarayıcıda aç"),
-            (sayfa_oyun, "Oyun", ikon_oyun, "3: oyun modu aç/kapat"),
+            (sayfa_internet, "İnternet", ikon_internet, "3: ağ ayarları   4: OpenVPN"),
+            (sayfa_oyun, "Oyun", ikon_oyun, "3: oyun modu   4: ayrıntı"),
             (sayfa_animasyon, "Animasyon", ikon_animasyon, "3: baştan   4: değiştir")]
 SAYFA_NO = {s[0]: i for i, s in enumerate(SAYFALAR)}
+
+
+def sayfa_acik(sayfa):
+    return SAYFALAR[sayfa][1] not in ayarlar["gizli_sayfalar"]
+
+
+def komsu_sayfa(sayfa, yon):
+    """Gizli sayfaları atlayarak önceki (-1) ya da sonraki (1) sayfa."""
+    return next(s for k in range(1, len(SAYFALAR) + 1) if sayfa_acik(s := (sayfa + yon * k) % len(SAYFALAR)))
+
+
+def acik_hedef(hedef, sayfa):
+    """Hedef gizlenmişse Haberler, o da gizliyse bulunulan sayfa, o da gizliyse sonraki açık sayfa."""
+    return next((s for s in (hedef, SAYFA_NO[sayfa_haber], sayfa) if sayfa_acik(s)), komsu_sayfa(sayfa, 1))
 
 
 def sayfa_etiketi(d, sayfa):
@@ -1577,8 +1953,8 @@ def acilis(img, d):
     d.line((75, 26, 135, 26), fill=255)
 
 
-def ciz(sayfa, t, etiket=False, acilista=False, bildirim=None, ses=None):
-    """Sayfa ve üstündeki katmanlar: sayfa etiketi < ses göstergesi < bildirim; mikrofon sessizse köşe işareti."""
+def ciz(sayfa, t, etiket=False, acilista=False, bildirim=None, ses=None, kulaklik=None):
+    """Sayfa ve üstündeki katmanlar: sayfa etiketi < kulaklık < ses göstergesi < bildirim; mikrofon sessizse köşe işareti."""
     img = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(img)
     d.fontmode = "1"  # kenar yumuşatma yok: tek renkli ekranda net görünsün
@@ -1588,6 +1964,8 @@ def ciz(sayfa, t, etiket=False, acilista=False, bildirim=None, ses=None):
     SAYFALAR[sayfa][0](img, d, t)
     if etiket:
         sayfa_etiketi(d, sayfa)
+    if kulaklik:
+        kulaklik_ciz(d, *kulaklik)
     if ses:
         ses_ciz(d, ses)
     if bildirim:
@@ -1629,10 +2007,17 @@ def sayfa_tusu(sayfa, tus):
             gorunum["haber_t"] = time.monotonic()
         elif (haber := secili_haber()) and haber[3].startswith(("https://", "http://")):
             webbrowser.open(haber[3])
+    elif sf is sayfa_internet:
+        try:
+            os.startfile("ms-settings:network-status" if tus == 2 else OPENVPN)
+        except OSError as e:
+            print("internet kısayolu:", e)
     elif sf is sayfa_oyun:
         if tus == 2:
             ayarlar["oyun_modu"] = not ayarlar["oyun_modu"]
             ayar_kaydet()
+        else:
+            gorunum["oyun_detay"] = not gorunum["oyun_detay"]
     elif sf is sayfa_animasyon:
         if tus == 2:
             animasyonlar[secili_anim].sifirla()
@@ -1722,7 +2107,9 @@ def onizleme():
         _kaynaklar.clear()
     finally:
         globals()["pencere_basliklari"] = gercek
-    for i in range(len(RGB_MODLAR) - 1):  # "Kapalı" dışındakiler
+    for i, m in enumerate(RGB_MODLAR):
+        if m[1] == "kapali":
+            continue
         ayarlar["rgb_mod"] = i
         assert all(0 <= v <= 100 for v in rgb_hedef(12.3)), RGB_MODLAR[i]
     ayarlar["rgb_mod"] = next(i for i, m in enumerate(RGB_MODLAR) if m[1] == "yuk")
@@ -1731,7 +2118,7 @@ def onizleme():
     veri["cpu"] = 100
     assert [round(v) for v in rgb_hedef(0)] == [100, 0, 0]  # tam yükte kırmızı
     ayarlar["rgb_mod"] = next(i for i, m in enumerate(RGB_MODLAR) if m[1] == "gpu_isi")
-    veri["gpu"] = (85, 0, 0, 1)
+    veri["gpu"] = (85, 0, 0, 1, None)
     assert [round(v) for v in rgb_hedef(0)] == [100, 0, 0]  # 85°C kırmızı
     ayarlar["rgb_mod"] = 0
     rgb["renk"] = list(rgb_hedef(4))  # önizlemede ışığa dokunulmaz; RGB sayfası örnek renkle çizilir
@@ -1746,6 +2133,37 @@ def onizleme():
     tam = '{"USD":{"Alış":"1","Satış":"49,84"},"EUR":{"Satış":"55,69"},"gram-altin":{"Satış":"6.458,10"},"X":{"a":"b"}}'
     assert kur_oku(tam) == ("49,84", "55,69", "6.458,10")
     assert kur_oku(tam[:-12]) == ("49,84", "55,69", "6.458,10")  # sonu kesik JSON
+    assert [met_kodu(m) for m in ("clearsky_night", "fair_day", "partlycloudy_day", "cloudy", "lightrain",
+                                  "heavysnowshowers_day", "rainandthunder")] == [0, 1, 2, 3, 63, 85, 95]
+    gun = dt.datetime(2026, 1, 5, 12).astimezone()  # pazartesi
+    ornek = {"properties": {"timeseries": [
+        {"time": (gun + dt.timedelta(hours=6 * k)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "data": {"instant": {"details": {"air_temperature": k, "wind_speed": 10}},
+                  "next_6_hours": {"summary": {"symbol_code": "rain"}}}} for k in range(16)]}}
+    simdiki, gunler = met_coz(ornek)
+    assert simdiki == (0, "Yağmurlu", 1, 0, 36, "yagmur") and gunler[0] == ("Sal", 5, 2, "yagmur") and len(gunler) == 3
+    assert ilk_calisan("test", lambda: 1 / 0, lambda: 7) == 7
+    assert kare_ozeti([10000] * 99 + [50000]) == (20, 50) and kare_ozeti([10000]) == (100, 10)
+    assert rtss_oku(0xFFFFFFF0) is None  # RTSS'in izlemediği işlem
+    assert vpn_mi("Ethernet 2 TAP-Windows Adapter V9") and vpn_mi("OpenVPN Data Channel Offload") and not vpn_mi("Ethernet Realtek")
+    assert hiz_metni(12_400_000) == "12,4 MB/s" and hiz_metni(3400) == "3 KB/s"
+    import pencere
+    assert pencere.tus_adlari("3: yenile   4: 3 günlük") == ("Yenile", "3 günlük") and pencere.tus_adlari("3: işlemler") == ("İşlemler", "")
+    assert pencere.vurgu_rengi((0, 0, 0)) == pencere.YAZI and pencere.vurgu_rengi((100, 100, 100)) == "#ffffff"
+    p = pencere.Pencere(sys.modules[__name__])  # açılıştaki gibi ölçümler henüz yokken kurulabilmeli
+    veri.update(cpu_isi=54.0, mhz=4900.0, gpu=(60, 50, 1, 2, None), ag_hiz=(1e6, 0), gecikme=40, pil=(12, True), konum="İzmir")
+    p.yenile()
+    veri.update(cpu_isi=None, mhz=None, gpu=None, ag_hiz=None, gecikme=None, pil=None, konum=None)
+    p.yenile()
+    p.kok.destroy()
+    onceki_gizli = ayarlar["gizli_sayfalar"]
+    ayarlar["gizli_sayfalar"] = ["RGB", "Haberler"]
+    rgb_no, net_s = SAYFA_NO[sayfa_rgb], SAYFA_NO[sayfa_internet]
+    assert komsu_sayfa(net_s, -1) == SAYFA_NO[sayfa_hava] and komsu_sayfa(SAYFA_NO[sayfa_medya], 1) == SAYFA_NO[sayfa_hava]
+    assert acik_hedef(rgb_no, net_s) == net_s and acik_hedef(rgb_no, rgb_no) == SAYFA_NO[sayfa_hava]
+    ayarlar["gizli_sayfalar"] = [x[1] for x in SAYFALAR[1:]]
+    assert komsu_sayfa(0, 1) == 0 and acik_hedef(4, 4) == 0  # tek açık sayfa
+    ayarlar["gizli_sayfalar"] = onceki_gizli
     haber_s, hava_s, sistem_s = SAYFA_NO[sayfa_haber], SAYFA_NO[sayfa_hava], SAYFA_NO[sayfa_sistem]
     assert otomatik_sayfa(100, rgb_s, oto, None, 0, 5) == haber_s  # medya yok: ana sayfa haberler
     assert otomatik_sayfa(101, haber_s, oto, None, 0, 60 - 2 * ARA_SN - 1) == haber_s
@@ -1770,6 +2188,16 @@ def onizleme():
     ayarlar["bosta_dk"] = VARSAYILAN_AYARLAR["bosta_dk"]
     assert surum_sayi("v1.10") > surum_sayi("1.3.1") > surum_sayi("v1.3") > surum_sayi("v1.2")
     assert surum_sayi("v" + SURUM) == surum_sayi(SURUM)
+    assert pil_coz(bytes.fromhex("11ff070a0f4001")) == (67, False) and pil_coz(bytes.fromhex("11ff070a106803")) == (100, True)
+    durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
+    for pil, beklenen in (((67, False), None), (None, None), ((67, False), None),  # açılış ve tek kayıp sessiz
+                          (None, None), (None, "Bağlantı koptu"), (None, None), ((66, False), "Kulaklık bağlandı"),
+                          ((20, False), "Pil azaldı"), ((21, False), None), ((19, False), None), ((9, False), "Pil azaldı"),
+                          ((9, False), None), ((30, True), "Şarj oluyor"), ((40, True), None), ((18, False), "Pil azaldı")):
+        assert kulaklik_olayi(durum, pil) == beklenen, (pil, beklenen, durum)
+    durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
+    assert [kulaklik_olayi(durum, p) for p in (None, None, (50, False))] == [None, None, "Kulaklık bağlandı"]
+    assert pil_coz(bytes.fromhex("11ff070a0c0001")) == (0, False) and pil_coz(bytes(20)) is None and pil_coz(None) is None
     assert bildirim_rengi("WhatsApp") == BILDIRIM_RENKLERI["whatsapp"] and bildirim_rengi("Foo") == (100, 100, 100)
     assert tam_ekran_oyun() is None or isinstance(tam_ekran_oyun()[0], str)
     ikon = oyun_ikonu(r"C:\Windows\System32\notepad.exe")
@@ -1807,6 +2235,12 @@ def onizleme():
                                                                       "kapıda buluşalım, biletler bende."))))
     resimler.append(("ses", ciz(0, 0, ses=(63, False))))
     resimler.append(("ses_sessiz", ciz(0, 0, ses=(63, True))))
+    for ad, pil in (("pil", (67, False)), ("pil_sarjda", (100, True))):
+        veri["pil"] = pil
+        resimler.append((ad, ciz(SAYFA_NO[sayfa_sistem], 5)))
+    for ad, k in (("koptu", ("Bağlantı koptu", None)), ("baglandi", ("Kulaklık bağlandı", (67, False))),
+                  ("azaldi", ("Pil azaldı", (9, False))), ("sarj", ("Şarj oluyor", (100, True)))):
+        resimler.append((f"kulaklik_{ad}", ciz(SAYFA_NO[sayfa_haber], 0, kulaklik=k)))
     veri["mik_sessiz"] = True
     resimler.append(("mikrofon", ciz(SAYFA_NO[sayfa_haber], 0)))
     veri["mik_sessiz"] = False
@@ -1814,7 +2248,18 @@ def onizleme():
     resimler.append(("oyun_ikonsuz", ciz(SAYFA_NO[sayfa_oyun], 0)))
     veri["oyun_ikon"] = oyun_ikonu(r"C:\Program Files\Logitech Gaming Software\LCore.exe")
     resimler.append(("oyun_ikonlu", ciz(SAYFA_NO[sayfa_oyun], 0)))
-    veri["oyun"] = veri["oyun_ikon"] = None
+    veri.update(kare=(144.2, 98.7, 6.9), oyun_basi=time.time() - 5040)
+    resimler.append(("oyun_fps", ciz(SAYFA_NO[sayfa_oyun], 0)))
+    gorunum["oyun_detay"] = True
+    resimler.append(("oyun_ayrinti", ciz(SAYFA_NO[sayfa_oyun], 0)))
+    veri["kare"] = None
+    resimler.append(("oyun_ayrinti_fpssiz", ciz(SAYFA_NO[sayfa_oyun], 0)))
+    gorunum["oyun_detay"] = False
+    veri.update(ag_hiz=(123_400_000, 88_800_000), vpn=True, gecikme=None)
+    resimler.append(("internet_yok", ciz(SAYFA_NO[sayfa_internet], 0)))
+    veri["gecikme"], veri["ag_ip"] = 164, "192.168.100.100"
+    resimler.append(("internet_dolu", ciz(SAYFA_NO[sayfa_internet], 0)))
+    veri["oyun"] = veri["oyun_ikon"] = veri["oyun_basi"] = None
     for anahtar in ("sistem_detay", "hava_tahmin"):
         gorunum[anahtar] = True
         resimler.append((anahtar, ciz(SAYFA_NO[sayfa_sistem if anahtar == "sistem_detay" else sayfa_hava],
@@ -1862,6 +2307,22 @@ def tepsi_resmi():
     return img
 
 
+def guncelleme_tikla():
+    def is_():  # indirme uzun sürebilir: menü ve pencere donmasın
+        try:
+            if veri["guncelleme"]:
+                guncelle()
+            else:
+                guncelleme_denetle()
+                if not veri["guncelleme"]:
+                    bildirimler.append(("G510 Panel", "Güncelleme yok", f"v{SURUM} en son sürüm."))
+            tepsi.update_menu()
+        except Exception as e:
+            print("güncelleme:", e)
+            bildirimler.append(("G510 Panel", "Güncelleme başarısız", str(e)))
+    threading.Thread(target=is_, daemon=True).start()
+
+
 def tepsi_baslat():
     """Bildirim alanı simgesi: ayarlar, güncelleme, kayıt dosyası, yeniden başlatma ve çıkış."""
     import pystray
@@ -1883,21 +2344,6 @@ def tepsi_baslat():
             kaydet(simge)
         return Oge(ad, sec, checked=lambda oge: ayarlar[anahtar] == deger, radio=True)
 
-    def guncelle_tikla(simge, oge):
-        def is_():  # indirme uzun sürebilir: menü donmasın
-            try:
-                if veri["guncelleme"]:
-                    guncelle()
-                else:
-                    guncelleme_denetle()
-                    if not veri["guncelleme"]:
-                        bildirimler.append(("G510 Panel", "Güncelleme yok", f"v{SURUM} en son sürüm."))
-                simge.update_menu()
-            except Exception as e:
-                print("güncelleme:", e)
-                bildirimler.append(("G510 Panel", "Güncelleme başarısız", str(e)))
-        threading.Thread(target=is_, daemon=True).start()
-
     def kaydi_ac(simge, oge):
         if os.path.exists(KAYIT_DOSYASI):
             os.startfile(KAYIT_DOSYASI)
@@ -1911,6 +2357,7 @@ def tepsi_baslat():
 
     simge = pystray.Icon("G510 Panel", tepsi_resmi(), f"G510 Panel v{SURUM}", Menu(
         Oge(f"G510 Panel v{SURUM}", lambda s, o: None, enabled=False),
+        Oge("Kontrol penceresi", pencere_goster, default=True),  # default: simgeye tıklayınca
         Menu.SEPARATOR,
         ac_kapa("Otomatik sayfa geçişi", "otomatik"),
         ac_kapa("Oyun modu", "oyun_modu"),
@@ -1920,12 +2367,29 @@ def tepsi_baslat():
         Oge("RGB modu", Menu(*(secenek(m[0], "rgb_mod", i) for i, m in enumerate(RGB_MODLAR)))),
         Menu.SEPARATOR,
         Oge(lambda oge: f"Güncelle: {veri['guncelleme'][0]}" if veri["guncelleme"] else "Güncellemeleri denetle",
-            guncelle_tikla),
+            lambda simge, oge: guncelleme_tikla()),
         Oge("Kayıt dosyasını aç", kaydi_ac),
         Oge("Yeniden başlat", kapat(True)),
         Oge("Çıkış", kapat(False))))
     threading.Thread(target=simge.run, daemon=True).start()
     return simge
+
+
+# ---------- kontrol penceresi (pencere.py; tepsi simgesine ya da exe'ye çift tıklayınca) ----------
+# adlı olay: ikinci kez başlatılan exe de çalışan kopyanın penceresini açtırabilir
+pencere_olayi = _k32.CreateEventW(None, False, False, "G510PanelPencere")
+
+
+def pencere_goster(*_):
+    ctypes.windll.user32.AllowSetForegroundWindow(-1)  # çalışan kopya pencereyi öne getirebilsin
+    _k32.SetEvent(pencere_olayi)
+
+
+def pencere_dongusu():
+    """İlk açılışa kadar bekler; Tk o zamana dek yüklenmez."""
+    _k32.WaitForSingleObject(pencere_olayi, 0xFFFFFFFF)
+    import pencere
+    pencere.calistir(sys.modules[__name__])
 
 
 def yeni_exe_sil():
@@ -1945,7 +2409,7 @@ def main():
     if "--guncelleme-bitir" in sys.argv:
         return guncellemeyi_bitir(sys.argv[sys.argv.index("--guncelleme-bitir") + 1])
     ayar_yukle()
-    for f in (olcum_dongusu, internet_dongusu, medya_dongusu, haber_dongusu):
+    for f in (olcum_dongusu, internet_dongusu, medya_dongusu, haber_dongusu, gecikme_dongusu):
         threading.Thread(target=f, daemon=True).start()
     if "--onizleme" in sys.argv:
         return onizleme()
@@ -1959,12 +2423,17 @@ def main():
         if k32.GetLastError() != 183:  # ERROR_ALREADY_EXISTS
             break
         k32.CloseHandle(kilit)
+        if "--gizli" not in sys.argv:  # kullanıcı exe'yi yeniden açtı: çalışan kopyanın penceresini göster
+            return pencere_goster()
         time.sleep(0.5)
     else:
         sys.exit("G510 Panel zaten çalışıyor.")
-    for f in (rgb_dongusu, bildirim_dongusu, ses_dongusu, guncelleme_dongusu, yeni_exe_sil):
+    for f in (rgb_dongusu, bildirim_dongusu, ses_dongusu, pil_dongusu, guncelleme_dongusu, yeni_exe_sil, pencere_dongusu):
         threading.Thread(target=f, daemon=True).start()
-    simge = tepsi_baslat()
+    global tepsi
+    simge = tepsi = tepsi_baslat()
+    if "--gizli" not in sys.argv:  # Windows açılışındaki kısayol --gizli ile başlatır
+        pencere_goster()
 
     lcd = ctypes.WinDLL(DLL)
     lcd.LogiLcdInit.restype = lcd.LogiLcdIsButtonPressed.restype = ctypes.c_bool
@@ -1984,9 +2453,18 @@ def main():
             basili = [lcd.LogiLcdIsButtonPressed(b) for b in BTN]
             yeni = [b and not o for b, o in zip(basili, onceki)]  # yalnız basıldığı an
             onceki = basili
+            while not pencere_istek.empty():  # kontrol penceresinden
+                tur, n = pencere_istek.get()
+                if tur == "tus":
+                    yeni[n] = True
+                else:
+                    sayfa, oto["manuel"], etiket_bitis = n, simdi, simdi + 2
+                    gorunum["cizim"] = None
             if any(yeni):
                 oto["manuel"] = simdi
-                if gorunum["bildirim"]:  # tuş önce bildirimi kapatır
+                if gorunum["cizim"] is not None:  # tuş önce çizimi kapatır
+                    gorunum["cizim"], yeni = None, [False] * 4
+                elif gorunum["bildirim"]:  # tuş önce bildirimi kapatır
                     gorunum["bildirim"], yeni = None, [False] * 4
             if gorunum["bildirim"] and simdi >= gorunum["bildirim"][3]:
                 gorunum["bildirim"] = None
@@ -1998,21 +2476,31 @@ def main():
                 simge.update_menu()
                 menu_guncel = True
             if yeni[0] or yeni[1]:
-                sayfa = (sayfa + (1 if yeni[1] else -1)) % len(SAYFALAR)
+                sayfa = komsu_sayfa(sayfa, 1 if yeni[1] else -1)
                 etiket_bitis = simdi + 2  # tuş ipuçları okunabilsin
                 gorunum["rgb_imlec"] = None
             for tus in (2, 3):
                 if yeni[tus]:
                     sayfa_tusu(sayfa, tus)
             if ayarlar["otomatik"]:
-                hedef = otomatik_sayfa(simdi, sayfa, oto, veri["medya"], bosta_sure(), dt.datetime.now().second,
-                                       veri["oyun"] if ayarlar["oyun_modu"] else None)
+                hedef = otomatik_sayfa(simdi, sayfa, oto, veri["medya"] if sayfa_acik(SAYFA_NO[sayfa_medya]) else None,
+                                       bosta_sure() if sayfa_acik(SAYFA_NO[sayfa_animasyon]) else 0, dt.datetime.now().second,
+                                       veri["oyun"] if ayarlar["oyun_modu"] and sayfa_acik(SAYFA_NO[sayfa_oyun]) else None)
+                hedef = acik_hedef(hedef, sayfa)
                 if hedef != sayfa:
                     if hedef in (SAYFA_NO[sayfa_medya], SAYFA_NO[sayfa_oyun]):
                         etiket_bitis = simdi + 2
                     sayfa = hedef
+            elif not sayfa_acik(sayfa):
+                sayfa = komsu_sayfa(sayfa, 1)
+            gorunum["sayfa"] = sayfa
+            k = gorunum["kulaklik"]
             img = ciz(sayfa, simdi, etiket=simdi < etiket_bitis, acilista=simdi - baslangic < 2,
-                      bildirim=gorunum["bildirim"], ses=veri["ses"] if simdi < gorunum["ses_bitis"] else None)
+                      bildirim=gorunum["bildirim"], ses=veri["ses"] if simdi < gorunum["ses_bitis"] else None,
+                      kulaklik=k[:2] if k and simdi < k[2] else None)
+            gorunum["lcd"] = img
+            if gorunum["cizim"] is not None:
+                img = gorunum["cizim"]
             lcd.LogiLcdMonoSetBackground((ctypes.c_ubyte * (W * H)).from_buffer_copy(img.tobytes()))
             lcd.LogiLcdUpdate()
             time.sleep(0.1)
@@ -2023,8 +2511,9 @@ def main():
         rgb_kapat()
         simge.stop()
         if yeniden_baslat.is_set():
-            subprocess.Popen([sys.executable] if getattr(sys, "frozen", False)
-                             else [sys.executable, os.path.abspath(__file__)])
+            subprocess.Popen(([sys.executable] if getattr(sys, "frozen", False)
+                              else [sys.executable, os.path.abspath(__file__)]) + ["--gizli"])
+    os._exit(0)  # Tk'nin ana iş parçacığında silinmesini önler (pencere_dongusu)
 
 
 if __name__ == "__main__":
