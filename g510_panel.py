@@ -16,9 +16,9 @@ from collections import deque
 from itertools import zip_longest
 
 import psutil
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
-SURUM = "1.8.0"
+SURUM = "2.0.0"
 GITHUB_DEPO = "veli-ozturk/g510-lcd-panel"
 DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LCD\x64\LogitechLcd.dll"
 LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"
@@ -26,6 +26,8 @@ LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dl
 KLASOR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 AYAR_DOSYASI = os.path.join(KLASOR, "ayarlar.json")
 KAYIT_DOSYASI = os.path.join(KLASOR, "g510_panel.log")
+OYUN_DOSYASI = os.path.join(KLASOR, "oyunlar.json")  # biten oyunların özetleri
+ANIM_DOSYASI = os.path.join(KLASOR, "animasyonum.gif")
 OPENVPN = r"C:\Program Files\OpenVPN Connect\OpenVPNConnect.exe"
 HABER_KAYNAKLARI = [("TÜRKİYE", "BBC Türkçe", "https://feeds.bbci.co.uk/turkce/rss.xml"),
                     ("TEKNOLOJİ", "Techolay", "https://techolay.net/feed/"),
@@ -80,7 +82,7 @@ MARKA_RENKLERI = {"youtube": (100, 0, 0), "netflix": (100, 5, 5), "twitch": (57,
 # bildirim gönderen uygulamanın adında aranan metin -> klavyenin yanıp söneceği renk
 BILDIRIM_RENKLERI = {"whatsapp": (15, 85, 35), "discord": (35, 40, 100), "telegram": (15, 65, 95),
                      "outlook": (0, 45, 100), "posta": (0, 45, 100), "mail": (0, 45, 100), "teams": (35, 35, 80),
-                     "slack": (90, 15, 60), "g510": (100, 60, 0)}
+                     "slack": (90, 15, 60), "g510": (100, 60, 0), "sayaç": (100, 60, 0)}
 # tam ekran olsa da oyun sayılmayan işlemler (masaüstü, tarayıcıda tam ekran video, oynatıcılar)
 OYUN_DEGIL = {"explorer.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe",
               "vlc.exe", "mpc-hc64.exe", "mpc-be64.exe", "applicationframehost.exe", "searchhost.exe",
@@ -90,16 +92,19 @@ veri = {"cpu": 0, "cekirdek": [], "mhz": None, "gpu": None, "ram": 0, "disk": 0,
         "konum": None, "hava": None, "tahmin": None, "kur": None, "haberler": [], "oyun": None, "oyun_ikon": None,
         "ses": None,
         "mik_sessiz": False, "guncelleme": None, "cpu_isi": None, "kare": None, "oyun_basi": None,
-        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None}
+        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None,
+        "sesler": [], "cihazlar": [], "on": None}  # sesler: (ad, %, sessiz mi); cihazlar: (kimlik, ad, varsayılan mı); on: öndeki exe
 VARSAYILAN_AYARLAR = {"rgb_mod": 0, "otomatik": True, "oyun_modu": True, "bildirim": True, "bosta_dk": BOSTA_SN // 60,
-                     "ozel_renk": [100, 40, 0], "gizli_sayfalar": [],
+                     "ozel_renk": [100, 40, 0], "gizli_sayfalar": [], "isik_kurallari": [],  # kural: [exe adı, [r, g, b]]
                      "sehir": ""}  # sehir boş: konum Windows'tan otomatik; elle vermek için örn. "İzmir"
 ayarlar = dict(VARSAYILAN_AYARLAR)
-rgb = {"renk": [0.0, 0.0, 0.0], "led": None, "aktif": False, "flas": None}
+rgb = {"renk": [0.0, 0.0, 0.0], "led": None, "aktif": False, "flas": None, "alarm": 0.0}  # alarm: bu ana kadar ışık kapalı moddayken de yanar
 gorunum = {"rgb_imlec": None, "sistem_detay": False, "hava_tahmin": False, "oyun_detay": False,  # sayfa içi durumlar (kaydedilmez)
            "haber_i": 0, "haber_t": 0.0, "haber_son": 0.0, "ses_bitis": 0.0, "bildirim": None,
-           "kulaklik": None, "sayfa": 0, "lcd": None, "cizim": None}  # lcd: son kare; cizim: pencereden çizilen kare
-pencere_istek = queue.SimpleQueue()  # pencereden gelen ("tus", 0-3) ya da ("sayfa", sıra)
+           "kulaklik": None, "sayfa": 0, "lcd": None, "cizim": None, "pencere": False,
+           "ses_i": 0, "ozet": None, "son_uygulamalar": []}  # lcd: son kare; cizim: pencereden çizilen kare
+pencere_istek = queue.SimpleQueue()  # pencereden gelen ("tus", 0-3), ("sayfa", sıra) ya da ("anim", None)
+ses_istek = queue.SimpleQueue()  # ("seviye", ad, 0-100), ("sessiz", ad, None), ("cihaz", kimlik, None); ad None: genel ses
 tepsi = None
 bildirimler = deque(maxlen=5)  # gösterilmeyi bekleyen (uygulama, başlık, metin)
 komutlar = queue.SimpleQueue()
@@ -120,6 +125,8 @@ def ayar_yukle():
     ayarlar["rgb_mod"] %= len(RGB_MODLAR)
     if len(ayarlar["ozel_renk"]) != 3 or not all(type(v) in (int, float) and 0 <= v <= 100 for v in ayarlar["ozel_renk"]):
         ayarlar["ozel_renk"] = VARSAYILAN_AYARLAR["ozel_renk"]
+    ayarlar["isik_kurallari"] = [k for k in ayarlar["isik_kurallari"] if type(k) is list and len(k) == 2 and type(k[0]) is str
+                                 and type(k[1]) is list and len(k[1]) == 3 and all(type(v) in (int, float) for v in k[1])]
     if all(sayfa[1] in ayarlar["gizli_sayfalar"] for sayfa in SAYFALAR):  # en az bir sayfa açık kalmalı
         ayarlar["gizli_sayfalar"] = []
 
@@ -221,6 +228,8 @@ def olcum_dongusu():
             veri["oyun_ikon"] = (gomulu_ikon(anahtar) if anahtar else oyun_ikonu(oyun[1]) if oyun[1] else None
                                  ) if oyun else None
             veri["oyun"] = OYUN_ADLARI.get(anahtar, oyun[0]) if oyun else None
+            on_uygulama()
+            oyun_takip(oyun and oyun[2], veri["oyun"], time.monotonic())
         except Exception as e:
             print("oyun:", e)
         tur += 1
@@ -319,6 +328,111 @@ def gomulu_ikon(anahtar):
         with Image.open(io.BytesIO(base64.b64decode(oyun_ikonlari.IKONLAR[anahtar]))) as r:
             _oyun_ikonlari[anahtar] = r.convert("L")
     return _oyun_ikonlari[anahtar]
+
+
+def on_uygulama():
+    """Öndeki uygulamanın exe adı -> veri["on"]; pencerede kural eklemek için son kullanılanları da tutar."""
+    pid = ctypes.c_ulong()
+    _u32.GetWindowThreadProcessId(_u32.GetForegroundWindow(), ctypes.byref(pid))
+    try:
+        ad = psutil.Process(pid.value).name().lower()
+    except psutil.Error:
+        ad = None
+    veri["on"] = ad
+    if ad and pid.value != os.getpid() and ad not in ("explorer.exe", "lockapp.exe", "searchhost.exe", "g510 panel.exe"):
+        gorunum["son_uygulamalar"] = [ad] + [a for a in gorunum["son_uygulamalar"] if a != ad][:9]
+
+
+def kural_rengi():
+    return next((tuple(renk) for exe, renk in ayarlar["isik_kurallari"] if exe == veri["on"]), None)
+
+
+oturum = None  # izlenen oyun
+OYUN_EN_AZ_SN = 300  # daha kısa oturum özetlenmez
+
+
+def oyun_takip(pid, ad, simdi):
+    """Tam ekran oyunu kapanana kadar izler, kapanınca özetini kaydedip LCD'de gösterir."""
+    # shortcut: panel oyun sürerken kapanırsa o oturum kaydedilmez, gerekirse oturumu diske yaz
+    global oturum
+    if oturum and oturum["pid"] != pid and not psutil.pid_exists(oturum["pid"]):
+        o, oturum = oturum, None
+        if simdi - o["bas"] >= OYUN_EN_AZ_SN:
+            kayit = {"ad": o["ad"], "tarih": f"{dt.datetime.now():%Y-%m-%d %H:%M}", "sure": round(simdi - o["bas"]),
+                     "fps": round(sum(o["fps"]) / len(o["fps"])) if o["fps"] else None,
+                     "dusuk": round(sum(o["dusuk"]) / len(o["dusuk"])) if o["dusuk"] else None,
+                     "gpu": o["gpu"], "cpu": o["cpu"]}
+            oyun_kaydet(kayit)
+            gorunum["ozet"] = (kayit, simdi + 20)
+    if pid and oturum is None:
+        oturum = {"pid": pid, "ad": ad, "bas": simdi, "fps": [], "dusuk": [], "gpu": None, "cpu": None}
+    if oturum and oturum["pid"] == pid:
+        if veri["kare"]:
+            oturum["fps"].append(veri["kare"][0])
+            oturum["dusuk"].append(veri["kare"][1])
+        for anahtar, isi in (("gpu", veri["gpu"] and veri["gpu"][0]), ("cpu", veri["cpu_isi"])):
+            if isi is not None:
+                oturum[anahtar] = max(oturum[anahtar] or 0, round(isi))
+
+
+def oyunlari_oku():
+    try:
+        with open(OYUN_DOSYASI, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def oyun_kaydet(kayit):
+    try:
+        yeni = OYUN_DOSYASI + ".yeni"  # yarım yazma geçmişi silmesin
+        with open(yeni, "w", encoding="utf-8") as f:
+            json.dump(oyunlari_oku()[-499:] + [kayit], f, ensure_ascii=False)
+        os.replace(yeni, OYUN_DOSYASI)
+    except OSError as e:
+        print("oyun özeti kaydedilemedi:", e)
+
+
+def sure_metni(sn):
+    dk = int(sn) // 60
+    return f"{dk // 60} sa {dk % 60} dk" if dk >= 60 else f"{dk} dk"
+
+
+# ---------- sayaç ----------
+SAYACLAR = (("5 dk", 5, 0), ("10 dk", 10, 0), ("15 dk", 15, 0), ("30 dk", 30, 0), ("45 dk", 45, 0),
+            ("25 dk çalış, 5 dk mola", 25, 5))  # (ad, dakika, mola dakikası; mola varsa döngü sürer)
+sayac = {"sec": 0, "bitis": None, "kalan": SAYACLAR[0][1] * 60.0, "mola": False}
+
+
+def sayac_sec(i):
+    sayac.update(sec=i, bitis=None, kalan=SAYACLAR[i][1] * 60.0, mola=False)
+
+
+def sayac_kalan(simdi):
+    return max(sayac["bitis"] - simdi, 0) if sayac["bitis"] else sayac["kalan"]
+
+
+def sayac_baslat_durdur(simdi):
+    if sayac["bitis"]:
+        sayac.update(kalan=sayac_kalan(simdi), bitis=None)
+    else:
+        sayac["bitis"] = simdi + sayac["kalan"]
+
+
+def sayac_tik(simdi):
+    """Süre dolduysa bildirimi ve ışığı tetikler; mola döngüsünde sıradaki süreyi başlatır."""
+    if not sayac["bitis"] or simdi < sayac["bitis"]:
+        return
+    ad, calis, mola = SAYACLAR[sayac["sec"]]
+    if mola:
+        sayac["mola"] = not sayac["mola"]
+        sayac["bitis"] = simdi + (mola if sayac["mola"] else calis) * 60
+        mesaj = f"Mola zamanı, {mola} dakika" if sayac["mola"] else f"Çalışma zamanı, {calis} dakika"
+    else:
+        sayac_sec(sayac["sec"])
+        mesaj = f"Süre doldu ({ad})"
+    bildirimler.appendleft(("Sayaç", mesaj, ""))
+    rgb["alarm"] = simdi + 8
 
 
 def oyun_ikonu(exe):
@@ -526,12 +640,50 @@ def ses_dongusu():
     # MTA: COM nesnelerini Python'un çöp toplayıcısı başka iş parçacığında (ör. LCD çizerken) bırakabiliyor;
     # varsayılan STA'da bu erişim hatasıyla bütün applet'i çökertiyordu. comtypes bu bayrağı içe aktarılırken okur.
     sys.coinit_flags = 0  # COINIT_MULTITHREADED
+    from pycaw.constants import DEVICE_STATE, EDataFlow, ERole
     from pycaw.pycaw import AudioUtilities
+    oturumlar = {}  # uygulama adı -> [SimpleAudioVolume]
+
+    def cihazlari_oku():
+        varsayilan = AudioUtilities.GetSpeakers().id
+        veri["cihazlar"] = [(c.id, c.FriendlyName, c.id == varsayilan)
+                            for c in AudioUtilities.GetAllDevices(EDataFlow.eRender.value, DEVICE_STATE.ACTIVE.value)]
+
+    def sesleri_oku():
+        oturumlar.clear()
+        for s in AudioUtilities.GetAllSessions():
+            if s.State != 2:  # 2 = bitmiş
+                oturumlar.setdefault(ses_adi(s.Process and s.Process.name()), []).append(s.SimpleAudioVolume)
+        veri["sesler"] = [(ad, round(max(v.GetMasterVolume() for v in liste) * 100), all(v.GetMute() for v in liste))
+                          for ad, liste in sorted(oturumlar.items(), key=lambda o: o[0].lower())]
+
+    def istegi_isle(tur, hedef, deger):
+        if tur == "cihaz":
+            AudioUtilities.SetDefaultDevice(hedef, [ERole.eConsole, ERole.eMultimedia, ERole.eCommunications])
+        elif hedef is None:
+            if tur == "seviye":
+                hoparlor.SetMasterVolumeLevelScalar(deger / 100, None)
+            else:
+                hoparlor.SetMute(not hoparlor.GetMute(), None)
+        else:
+            sessiz = not all(v.GetMute() for v in oturumlar.get(hedef, []))
+            for v in oturumlar.get(hedef, []):
+                v.SetMasterVolume(deger / 100, None) if tur == "seviye" else v.SetMute(sessiz, None)
+
     hoparlor = mikrofon = onceki = None
     tur = 0
     while True:
         try:
+            istek = False
+            while hoparlor and not ses_istek.empty():
+                istek = ses_istek.get()
+                istegi_isle(*istek)
+                if istek[0] == "cihaz":
+                    tur = 0
+            if istek or tur % 7 == 0 and (gorunum["pencere"] or SAYFALAR[gorunum["sayfa"]][0] is sayfa_ses):
+                sesleri_oku()
             if tur % 60 == 0:  # ~10 sn'de bir: varsayılan aygıt değişmiş olabilir
+                cihazlari_oku()
                 hoparlor = AudioUtilities.GetSpeakers().EndpointVolume
                 m = AudioUtilities.CreateDevice(AudioUtilities.GetMicrophone())
                 mikrofon = m.EndpointVolume if m else None
@@ -546,6 +698,24 @@ def ses_dongusu():
             tur = 0
             time.sleep(5)
         time.sleep(0.15)
+
+
+UYGULAMA_ADLARI = {"msedge": "Edge", "vlc": "VLC", "tslgame": "PUBG", "cs2": "Counter-Strike 2", "obs64": "OBS",
+                   "steamwebhelper": "Steam", "msedgewebview2": "WebView"}
+
+
+def ses_adi(exe):
+    """Ses oturumunun görünen adı; işlemi olmayan oturum Windows'un sistem sesleridir."""
+    if not exe:
+        return "Sistem sesleri"
+    ad = os.path.splitext(exe)[0]
+    return UYGULAMA_ADLARI.get(ad.lower(), ad[:1].upper() + ad[1:])
+
+
+def ses_satirlari():
+    """[(görünen ad, istek adı, %, sessiz mi)]; ilk satır genel ses."""
+    seviye, sessiz = veri["ses"] or (0, False)
+    return [("Genel ses", None, seviye, sessiz)] + [(ad, ad, y, s) for ad, y, s in veri["sesler"]]
 
 
 # ---------- G533 kulaklık pili (HID++ ile doğrudan alıcıdan; LGS ya da G HUB gerekmez) ----------
@@ -732,7 +902,9 @@ def guncellemeyi_bitir(eski):
 
 
 def rgb_hedef(t):
-    """Seçili moda göre klavye rengi, yüzde (0-100)."""
+    """Öndeki uygulamanın kuralına, yoksa seçili moda göre klavye rengi, yüzde (0-100)."""
+    if kural := kural_rengi():
+        return kural
     _, tur, p = RGB_MODLAR[ayarlar["rgb_mod"]]
     if tur == "sabit":
         return p
@@ -749,6 +921,8 @@ def rgb_hedef(t):
         ton = (1 - oran) * 2 / 3
     elif tur == "medya" and veri["medya"] and veri["medya"][4]:
         return MARKA_RENKLERI.get(veri["medya"][5], (100, 100, 100))
+    elif tur == "kapali":  # yalnız sayaç alarmı bittiğinde kısa süre
+        return 0, 0, 0
     else:  # gökkuşağı; medya modunda çalan bir şey yokken yavaş gökkuşağı
         ton = (t / (p if tur == "dongu" else 120)) % 1
     return tuple(v * 100 for v in colorsys.hsv_to_rgb(ton, 1, 1))
@@ -762,7 +936,8 @@ def rgb_dongusu():
     son = None
     while True:
         try:
-            if RGB_MODLAR[ayarlar["rgb_mod"]][1] == "kapali":
+            if (RGB_MODLAR[ayarlar["rgb_mod"]][1] == "kapali" and not kural_rengi()
+                    and time.monotonic() >= rgb["alarm"]):
                 if rgb["aktif"]:  # ışığı LGS profiline geri ver
                     led.LogiLedRestoreLighting()
                     led.LogiLedShutdown()
@@ -1180,6 +1355,20 @@ def ikon_rgb(d, x, y, r):
         d.ellipse(kutu, outline=r)
 
 
+def ikon_ses(d, x, y, r):  # hoparlör
+    d.rectangle((x + 1, y + 5, x + 4, y + 10), fill=r)
+    d.polygon(((x + 4, y + 5), (x + 8, y + 1), (x + 8, y + 14), (x + 4, y + 10)), fill=r)
+    d.arc((x + 6, y + 4, x + 12, y + 11), -60, 60, fill=r)
+    d.arc((x + 6, y + 1, x + 15, y + 14), -60, 60, fill=r)
+
+
+def ikon_sayac(d, x, y, r):  # kronometre
+    d.ellipse((x + 1, y + 3, x + 13, y + 15), outline=r)
+    d.rectangle((x + 5, y, x + 9, y + 1), fill=r)
+    d.line((x + 7, y + 9, x + 7, y + 5), fill=r)
+    d.line((x + 7, y + 9, x + 10, y + 9), fill=r)
+
+
 def ikon_internet(d, x, y, r):  # dünya
     d.ellipse((x + 1, y + 1, x + 14, y + 14), outline=r)
     d.ellipse((x + 5, y + 1, x + 10, y + 14), outline=r)
@@ -1543,6 +1732,55 @@ def sayfa_haber(img, d, t):
             yazi(d, (0, 12 + i * 14), s)
 
 
+def sayfa_ses(img, d, t):
+    """Genel ses ve uygulamalar; imleçteki satır ters renk."""
+    satirlar = ses_satirlari()
+    imlec = min(gorunum["ses_i"], len(satirlar) - 1)
+    bas = min(max(imlec - 1, 0), max(len(satirlar) - 3, 0))
+    for n, (ad, _, yuzde, sessiz) in enumerate(satirlar[bas:bas + 3]):
+        y, renk = n * 14, 0 if bas + n == imlec else 255
+        if not renk:
+            d.rectangle((0, y, W - 1, y + 13), fill=255)
+        while FONT.getlength(ad) > 82:
+            ad = ad[:-1]
+        yazi(d, (3, y), ad, renk=renk)
+        if sessiz:
+            yazi(d, (W - 4 - FONT.getlength("Sessiz"), y), "Sessiz", renk=renk)
+            continue
+        d.rectangle((90, y + 4, 130, y + 9), outline=renk)
+        if yuzde:
+            d.rectangle((91, y + 5, 91 + round(38 * yuzde / 100), y + 8), fill=renk)
+        metin = str(yuzde)
+        yazi(d, (W - 4 - FONT.getlength(metin), y), metin, renk=renk)
+
+
+def sayfa_sayac(img, d, t):
+    kalan = math.ceil(sayac_kalan(time.monotonic()))
+    ad, calis, mola = SAYACLAR[sayac["sec"]]
+    baslik = ("Mola" if sayac["mola"] else "Çalışma") if mola else f"Sayaç {ad}"
+    panel(d, 0, W - 1, baslik)
+    durum = "sürüyor" if sayac["bitis"] else "duruyor"
+    yazi(d, (W - 3 - FONT_KUCUK.getlength(durum), 0), durum, FONT_KUCUK, renk=0)
+    metin = f"{kalan // 60:02d}:{kalan % 60:02d}"
+    yazi(d, ((W - FONT_BUYUK.getlength(metin)) // 2, 8), metin, FONT_BUYUK)
+    cubuk(d, 4, 35, W - 8, 5, kalan / ((mola if sayac["mola"] else calis) * 60))
+
+
+def ozet_ciz(img, d, k):
+    """Biten oyunun özeti."""
+    ad, sure = k["ad"] or "Oyun", sure_metni(k["sure"])
+    while FONT_KUCUK.getlength(ad) > W - FONT_KUCUK.getlength(sure) - 12:
+        ad = ad[:-1]
+    panel(d, 0, W - 1, ad)
+    yazi(d, (W - 3 - FONT_KUCUK.getlength(sure), 0), sure, FONT_KUCUK, renk=0)
+    yazi(d, (4, 9), str(k["fps"]) if k["fps"] else "--", FONT_BUYUK)
+    yazi(d, (5, 32), "ortalama FPS", FONT_KUCUK)
+    for i, (ad, deger) in enumerate((("%1 düşük", k["dusuk"] or "-"), ("En sıcak GPU", f"{k['gpu']}°" if k["gpu"] else "-"),
+                                     ("En sıcak CPU", f"{k['cpu']}°" if k["cpu"] else "-"))):
+        yazi(d, (78, 11 + i * 10), ad, FONT_KUCUK)
+        yazi(d, (W - 4 - FONT_KUCUK.getlength(str(deger)), 11 + i * 10), str(deger), FONT_KUCUK)
+
+
 def sayfa_internet(img, d, t):
     panel(d, 0, W - 1, "İnternet")
     vpn = "VPN açık" if veri["vpn"] else "VPN kapalı"
@@ -1900,6 +2138,63 @@ class Robot:
         img.paste(robot_resmi(), (int(self.x), int(self.y)))
 
 
+class Kendi:
+    """Kullanıcının çizdiği ya da GIF'ten yüklediği animasyon (animasyonum.gif); boşsa sıraya girmez."""
+    EN_COK = 300  # kare
+
+    def __init__(self):
+        self.kareler, self.sureler = [], []
+        self.sifirla()
+
+    def sifirla(self):
+        self.bas = time.monotonic()
+
+    def yukle(self, yol):
+        kareler, sureler = [], []
+        with Image.open(yol) as gif:
+            for kare in ImageSequence.Iterator(gif):
+                sureler.append(max(kare.info.get("duration") or 100, 50) / 1000)
+                kare = kare.convert("RGBA")
+                zemin = Image.new("RGBA", kare.size, (0, 0, 0, 255))
+                zemin.alpha_composite(kare)
+                gri = zemin.convert("L")
+                if gri.size != (W, H):  # LCD boyundaki kareler zaten tek renkli: titreştirme
+                    gri = ImageOps.pad(ImageOps.autocontrast(gri), (W, H), Image.LANCZOS).convert("1").convert("L")
+                kareler.append(gri.point(lambda v: 255 if v >= 128 else 0))
+                if len(kareler) == self.EN_COK:
+                    break
+        self.ayarla(kareler, sureler)
+
+    def ayarla(self, kareler, sureler):
+        self.kareler, self.sureler = kareler, sureler
+        self.sifirla()
+        if kareler and self not in animasyonlar:
+            animasyonlar.append(self)
+        elif not kareler and self in animasyonlar:
+            global secili_anim
+            secili_anim = 0
+            animasyonlar.remove(self)
+
+    def kaydet(self):
+        if self.kareler:
+            self.kareler[0].save(ANIM_DOSYASI, save_all=True, append_images=self.kareler[1:], loop=0,
+                                 duration=[round(s * 1000) for s in self.sureler])
+        elif os.path.exists(ANIM_DOSYASI):
+            os.remove(ANIM_DOSYASI)
+
+    def ciz(self, img, d, t):
+        kareler, sureler = self.kareler, self.sureler
+        if not kareler:
+            return
+        an = (time.monotonic() - self.bas) % sum(sureler)
+        for kare, sure in zip(kareler, sureler):
+            an -= sure
+            if an < 0:
+                break
+        img.paste(kare)
+
+
+kendi_anim = Kendi()
 animasyonlar = [AnalogSaat(), Plazma(), Matrix(), Kupler(), Ates(), Robot(), Yildizlar(), Hayat()]
 secili_anim = 0
 
@@ -1910,12 +2205,14 @@ def sayfa_animasyon(img, d, t):
 
 # (çizim, ad, ikon, 3/4 tuşlarının işi)
 SAYFALAR = [(sayfa_sistem, "Sistem", ikon_sistem, "3: Görev Yöneticisi   4: işlemler"),
+            (sayfa_ses, "Ses", ikon_ses, "3: uygulama seç   4: kıs"),
             (sayfa_medya, "Medya", ikon_muzik, "3: oynat/duraklat   4: sonraki"),
             (sayfa_rgb, "RGB", ikon_rgb, "3: aşağı   4: seç"),
             (sayfa_hava, "Hava & Piyasa", ikon_hava, "3: yenile   4: 3 günlük"),
             (sayfa_haber, "Haberler", ikon_haber, "3: sonraki   4: tarayıcıda aç"),
             (sayfa_internet, "İnternet", ikon_internet, "3: ağ ayarları   4: OpenVPN"),
             (sayfa_oyun, "Oyun", ikon_oyun, "3: oyun modu   4: ayrıntı"),
+            (sayfa_sayac, "Sayaç", ikon_sayac, "3: başlat/durdur   4: süre"),
             (sayfa_animasyon, "Animasyon", ikon_animasyon, "3: baştan   4: değiştir")]
 SAYFA_NO = {s[0]: i for i, s in enumerate(SAYFALAR)}
 
@@ -1953,7 +2250,7 @@ def acilis(img, d):
     d.line((75, 26, 135, 26), fill=255)
 
 
-def ciz(sayfa, t, etiket=False, acilista=False, bildirim=None, ses=None, kulaklik=None):
+def ciz(sayfa, t, etiket=False, acilista=False, bildirim=None, ses=None, kulaklik=None, ozet=None):
     """Sayfa ve üstündeki katmanlar: sayfa etiketi < kulaklık < ses göstergesi < bildirim; mikrofon sessizse köşe işareti."""
     img = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(img)
@@ -1961,7 +2258,10 @@ def ciz(sayfa, t, etiket=False, acilista=False, bildirim=None, ses=None, kulakli
     if acilista:
         acilis(img, d)
         return img
-    SAYFALAR[sayfa][0](img, d, t)
+    if ozet:
+        ozet_ciz(img, d, ozet)
+    else:
+        SAYFALAR[sayfa][0](img, d, t)
     if etiket:
         sayfa_etiketi(d, sayfa)
     if kulaklik:
@@ -2007,6 +2307,19 @@ def sayfa_tusu(sayfa, tus):
             gorunum["haber_t"] = time.monotonic()
         elif (haber := secili_haber()) and haber[3].startswith(("https://", "http://")):
             webbrowser.open(haber[3])
+    elif sf is sayfa_ses:
+        satirlar = ses_satirlari()
+        gorunum["ses_i"] = min(gorunum["ses_i"], len(satirlar) - 1)
+        if tus == 2:
+            gorunum["ses_i"] = (gorunum["ses_i"] + 1) % len(satirlar)
+        else:  # 20'şer kısar, sıfırdan sonra 100'e döner
+            _, ad, yuzde, _ = satirlar[gorunum["ses_i"]]
+            ses_istek.put(("seviye", ad, 100 if yuzde <= 0 else max((yuzde - 1) // 20 * 20, 0)))
+    elif sf is sayfa_sayac:
+        if tus == 2:
+            sayac_baslat_durdur(time.monotonic())
+        else:
+            sayac_sec((sayac["sec"] + 1) % len(SAYACLAR))
     elif sf is sayfa_internet:
         try:
             os.startfile("ms-settings:network-status" if tus == 2 else OPENVPN)
@@ -2023,6 +2336,13 @@ def sayfa_tusu(sayfa, tus):
             animasyonlar[secili_anim].sifirla()
         else:
             animasyon_degistir()
+
+
+def animasyonumu_goster():
+    global secili_anim
+    if kendi_anim in animasyonlar:
+        secili_anim = animasyonlar.index(kendi_anim)
+        kendi_anim.sifirla()
 
 
 def animasyon_degistir():
@@ -2086,6 +2406,68 @@ def otomatik_sayfa(simdi, sayfa, oto, medya, bosta, saniye, oyun=None):
 # ---------- ana döngü ----------
 
 def onizleme():
+    # ölçüm iş parçacığı ilk saniyede uyuyor: oturum ve sayaç testleri onunla yarışmasın diye en başta
+    global OYUN_DOSYASI, ANIM_DOSYASI, oturum
+    gercek_dosyalar, gecici = (OYUN_DOSYASI, ANIM_DOSYASI), tempfile.mkdtemp()
+    OYUN_DOSYASI, ANIM_DOSYASI = os.path.join(gecici, "o.json"), os.path.join(gecici, "a.gif")
+    veri.update(kare=(100, 60, 10), gpu=(70, 0, 0, 1, None), cpu_isi=65)
+    oyun_takip(os.getpid(), "Deneme", 0)
+    veri["kare"] = (50, 40, 20)
+    oyun_takip(os.getpid(), "Deneme", 1)
+    oyun_takip(None, None, 400)  # simge durumunda: oturum sürer
+    assert oturum and not oyunlari_oku()
+    oturum["pid"] = 0x7FFFFFF0  # kapandı
+    oyun_takip(None, None, 700)
+    k = oyunlari_oku()[0]
+    assert oturum is None and (k["ad"], k["sure"], k["fps"], k["dusuk"], k["gpu"]) == ("Deneme", 700, 75, 50, 70), k
+    oyun_takip(os.getpid(), "Kısa", 0)
+    oturum["pid"] = 0x7FFFFFF0
+    oyun_takip(None, None, 60)
+    assert len(oyunlari_oku()) == 1 and sure_metni(5040) == "1 sa 24 dk"
+    gorunum["ozet"] = None
+    sayac_sec(0)
+    sayac_baslat_durdur(10)
+    assert sayac_kalan(70) == 240
+    sayac_baslat_durdur(70)
+    assert sayac_kalan(500) == 240 and sayac["bitis"] is None  # duraklatıldı
+    sayac_baslat_durdur(500)
+    sayac_tik(739)
+    assert not bildirimler
+    sayac_tik(740)
+    assert bildirimler.pop()[0] == "Sayaç" and sayac["bitis"] is None and sayac_kalan(0) == 300
+    sayac_sec(len(SAYACLAR) - 1)
+    sayac_baslat_durdur(0)
+    sayac_tik(1500)
+    assert sayac["mola"] and sayac_kalan(1500) == 300 and "Mola" in bildirimler.pop()[1]
+    sayac_tik(1800)
+    assert not sayac["mola"] and sayac_kalan(1800) == 1500 and bildirimler.pop()
+    sayac_sec(0)
+    rgb["alarm"] = 0.0
+    kareler = [Image.new("L", (W, H), 0) for _ in range(3)]
+    for i, kare in enumerate(kareler):
+        kare.putpixel((i, 0), 255)
+    kendi_anim.ayarla(kareler, [0.1, 0.2, 0.3])
+    kendi_anim.kaydet()
+    kendi_anim.ayarla([], [])
+    assert kendi_anim not in animasyonlar
+    kendi_anim.yukle(ANIM_DOSYASI)
+    assert kendi_anim in animasyonlar and [k.getpixel((i, 0)) for i, k in enumerate(kendi_anim.kareler)] == [255] * 3
+    assert [round(s, 1) for s in kendi_anim.sureler] == [0.1, 0.2, 0.3]
+    kendi_anim.ayarla([], [])
+    kendi_anim.kaydet()
+    assert not os.path.exists(ANIM_DOSYASI)
+    shutil.rmtree(gecici)
+    OYUN_DOSYASI, ANIM_DOSYASI = gercek_dosyalar
+    onceki_kural, ayarlar["isik_kurallari"], veri["on"] = ayarlar["isik_kurallari"], [["oyun.exe", [1, 2, 3]]], "oyun.exe"
+    assert rgb_hedef(0) == (1, 2, 3)
+    veri["on"] = "baska.exe"
+    assert kural_rengi() is None
+    ayarlar["isik_kurallari"] = onceki_kural
+    assert ses_adi("chrome.exe") == "Chrome" and ses_adi(None) == "Sistem sesleri"
+    veri.update(ses=(40, False), sesler=[("Chrome", 55, False), ("Spotify", 80, True)])
+    gorunum["ses_i"] = 1
+    sayfa_tusu(SAYFA_NO[sayfa_ses], 3)
+    assert ses_istek.get() == ("seviye", "Chrome", 40)
     assert temizle("Şarkı 😀🎵 ️ 中 ♪ Adı") == "Şarkı ♪ Adı", temizle("Şarkı 😀🎵 ️ 中 ♪ Adı")
     assert kaydirma_adimlari("kısa", W) == [0]
     assert kaynak_bul("Spotify.exe", "x") == "spotify" and kaynak_bul("foobar2000", "x") == "muzik"
@@ -2233,6 +2615,13 @@ def onizleme():
     resimler.append(("acilis", ciz(0, 0, acilista=True)))
     resimler.append(("bildirim", ciz(0, 0, bildirim=("WhatsApp", "Ahmet", "Akşam maça geliyor musun? Saat sekizde "
                                                                       "kapıda buluşalım, biletler bende."))))
+    veri.update(ses=(40, False), sesler=[("Chrome", 55, False), ("Spotify", 80, True), ("Uzun adlı bir uygulama", 100, False)])
+    resimler.append(("sayfa_ses", ciz(SAYFA_NO[sayfa_ses], 0)))
+    gorunum["ses_i"] = 3
+    resimler.append(("sayfa_ses2", ciz(SAYFA_NO[sayfa_ses], 0)))
+    gorunum["ses_i"] = 0
+    resimler.append(("sayac", ciz(SAYFA_NO[sayfa_sayac], 0)))
+    resimler.append(("ozet", ciz(0, 0, ozet={"ad": "PUBG: Battlegrounds", "sure": 5040, "fps": 144, "dusuk": 98, "gpu": 71, "cpu": 78})))
     resimler.append(("ses", ciz(0, 0, ses=(63, False))))
     resimler.append(("ses_sessiz", ciz(0, 0, ses=(63, True))))
     for ad, pil in (("pil", (67, False)), ("pil_sarjda", (100, True))):
@@ -2409,6 +2798,11 @@ def main():
     if "--guncelleme-bitir" in sys.argv:
         return guncellemeyi_bitir(sys.argv[sys.argv.index("--guncelleme-bitir") + 1])
     ayar_yukle()
+    if os.path.exists(ANIM_DOSYASI):
+        try:
+            kendi_anim.yukle(ANIM_DOSYASI)
+        except Exception as e:  # bozuk dosya açılışı engellemesin
+            print("animasyonum.gif okunamadı:", e)
     for f in (olcum_dongusu, internet_dongusu, medya_dongusu, haber_dongusu, gecikme_dongusu):
         threading.Thread(target=f, daemon=True).start()
     if "--onizleme" in sys.argv:
@@ -2458,20 +2852,28 @@ def main():
                 if tur == "tus":
                     yeni[n] = True
                 else:
+                    if tur == "anim":
+                        animasyonumu_goster()
+                        n = SAYFA_NO[sayfa_animasyon]
                     sayfa, oto["manuel"], etiket_bitis = n, simdi, simdi + 2
                     gorunum["cizim"] = None
             if any(yeni):
                 oto["manuel"] = simdi
                 if gorunum["cizim"] is not None:  # tuş önce çizimi kapatır
                     gorunum["cizim"], yeni = None, [False] * 4
+                elif gorunum["ozet"]:
+                    gorunum["ozet"], yeni = None, [False] * 4
                 elif gorunum["bildirim"]:  # tuş önce bildirimi kapatır
                     gorunum["bildirim"], yeni = None, [False] * 4
             if gorunum["bildirim"] and simdi >= gorunum["bildirim"][3]:
                 gorunum["bildirim"] = None
+            if gorunum["ozet"] and simdi >= gorunum["ozet"][1]:
+                gorunum["ozet"] = None
+            sayac_tik(simdi)
             if not gorunum["bildirim"] and bildirimler:
                 b = bildirimler.popleft()
                 gorunum["bildirim"] = (*b, simdi + BILDIRIM_SN)
-                rgb["flas"] = (bildirim_rengi(b[0]), simdi + 2.5)
+                rgb["flas"] = (bildirim_rengi(b[0]), max(simdi + 2.5, rgb["alarm"]))
             if veri["guncelleme"] and not menu_guncel:
                 simge.update_menu()
                 menu_guncel = True
@@ -2497,7 +2899,8 @@ def main():
             k = gorunum["kulaklik"]
             img = ciz(sayfa, simdi, etiket=simdi < etiket_bitis, acilista=simdi - baslangic < 2,
                       bildirim=gorunum["bildirim"], ses=veri["ses"] if simdi < gorunum["ses_bitis"] else None,
-                      kulaklik=k[:2] if k and simdi < k[2] else None)
+                      kulaklik=k[:2] if k and simdi < k[2] else None,
+                      ozet=gorunum["ozet"] and gorunum["ozet"][0])
             gorunum["lcd"] = img
             if gorunum["cizim"] is not None:
                 img = gorunum["cizim"]

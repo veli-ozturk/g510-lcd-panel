@@ -16,7 +16,12 @@ idle screensaver animations — all in a single `.exe`, with a live control wind
 ## Features
 
 - **Control window:** live view of the LCD, draw on it with the mouse, lighting color, page management, graphs
-- **8 pages:** system, media, RGB, weather & markets, news, internet, game, animations
+- **Sound:** per-app volume (also with the LCD keys) and output device selection
+- **Per-app lighting:** the app or game in front sets the keyboard color
+- **Game summary:** play time, FPS and peak temperatures when you quit a game; history is kept
+- **Your own animation:** draw it frame by frame or load a GIF
+- **Timer** and a 25/5 work-break cycle
+- **10 pages:** system, sound, media, RGB, weather & markets, news, internet, game, timer, animations
 - **Automatic switching:** game page when a game starts, media page when playback starts, animations when idle
 - **Windows notifications** (WhatsApp, Discord, e-mail…) shown on the LCD; the keyboard flashes in the app's color
 - **Volume** overlay and **microphone muted** indicator
@@ -37,13 +42,21 @@ of the keyboard lighting, and the 4 keys below it can be clicked.
 </p>
 <p>
   <img src="docs/pencere-isik.png" width="400" alt="Lighting tab">
+  <img src="docs/pencere-ses.png" width="400" alt="Sound tab">
+</p>
+<p>
+  <img src="docs/pencere-oyunlar.png" width="400" alt="Games tab">
   <img src="docs/pencere-sayfalar.png" width="400" alt="Pages tab">
 </p>
 
 - **Durum (Status):** CPU, GPU, memory and network with graphs of the last 90 seconds
 - **Sayfalar (Pages):** click a row to show that page on the LCD, use the switch to hide it
-- **Işık (Lighting):** all RGB modes plus any color you pick
-- **Çizim (Drawing):** what you draw with the mouse appears on the keyboard instantly; you can also send a note
+- **Ses (Sound):** master volume, per-app volume, mute, output device
+- **Işık (Lighting):** all RGB modes, any color you pick and per-app color rules
+- **Çizim (Drawing):** what you draw with the mouse appears on the keyboard instantly; you can also send a note or build the idle animation
+- **Sayaç (Timer):** countdown; when it ends the LCD says so and the keyboard flashes
+- **Oyunlar (Games):** play time, FPS and temperatures of games played for over 5 minutes
+- **Tuşlar (Keys):** the G1–G18 × M1–M3 assignments of your LGS profile, laid out like the keyboard
 - **Ayarlar (Settings):** automatic switching, game mode, notifications, idle animation, city, updates
 
 ## Pages
@@ -97,6 +110,19 @@ Key 4 opens the details: 1% low FPS, frame time, VRAM, GPU power and time played
   <img src="docs/6b-oyun-ayrinti.png" width="400" alt="Game details">
 </p>
 
+When a game closes, its summary appears on the LCD:
+
+<img src="docs/12-oyun-ozeti.png" width="400" alt="Game summary">
+
+### Sound and Timer
+On the sound page key 3 selects the app and key 4 lowers its volume in steps of 20. On the timer page key 3 starts and
+stops, key 4 picks the duration.
+
+<p>
+  <img src="docs/10-ses.png" width="400" alt="Sound page">
+  <img src="docs/11-sayac.png" width="400" alt="Timer page">
+</p>
+
 ### Internet
 Download and upload speed, TCP latency, local IP and VPN status.
 
@@ -130,12 +156,14 @@ The 4 keys below the screen: **1** previous page, **2** next page, **3 / 4** dep
 | Page | Key 3 | Key 4 |
 |---|---|---|
 | System | Open Task Manager | Top CPU processes |
+| Sound | Select app | Lower its volume |
 | Media | Play / pause | Next track |
 | RGB | Move cursor down | Apply selected mode |
 | Weather & Markets | Refresh now | 3-day forecast |
 | News | Next headline | Open in browser |
 | Internet | Open network settings | Open OpenVPN Connect |
 | Game | Toggle game mode | Detailed measurements |
+| Timer | Start / stop | Pick duration |
 | Animations | Restart | Next animation |
 
 While a notification is shown, any key dismisses it first.

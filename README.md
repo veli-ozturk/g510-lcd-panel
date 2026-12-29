@@ -15,7 +15,12 @@ ekran koruyucu animasyonlar: hepsi tek bir `.exe` içinde, canlı bir kontrol pe
 ## Özellikler
 
 - **Kontrol penceresi:** LCD'nin canlı görüntüsü, ekrana fareyle çizim, ışık rengi, sayfa yönetimi, grafikler
-- **8 sayfa:** sistem, medya, RGB, hava & piyasa, haberler, internet, oyun, animasyon
+- **Ses:** her uygulamanın sesi ayrı ayrı (LCD tuşlarıyla da), çıkış cihazı seçimi
+- **Uygulamaya göre ışık:** öne gelen oyun ya da uygulama klavyenin rengini belirler
+- **Oyun özeti:** oyundan çıkınca süre, FPS ve en yüksek sıcaklıklar; geçmişi saklanır
+- **Kendi animasyonun:** kare kare çiz ya da GIF yükle
+- **Sayaç** ve 25/5 çalışma-mola döngüsü
+- **10 sayfa:** sistem, ses, medya, RGB, hava & piyasa, haberler, internet, oyun, sayaç, animasyon
 - **Otomatik geçişler:** oyun açılınca oyun sayfası, medya başlayınca medya sayfası, boştayken animasyonlar
 - **Windows bildirimleri** (WhatsApp, Discord, e-posta…) ekranda gösterilir; klavye uygulamanın renginde yanıp söner
 - **Ses seviyesi** göstergesi ve **mikrofon sessiz** uyarısı
@@ -36,13 +41,21 @@ Tepsi simgesine tıklayınca ya da exe yeniden açılınca gelir. Üstteki ekran
 </p>
 <p>
   <img src="docs/pencere-isik.png" width="400" alt="Işık sekmesi">
+  <img src="docs/pencere-ses.png" width="400" alt="Ses sekmesi">
+</p>
+<p>
+  <img src="docs/pencere-oyunlar.png" width="400" alt="Oyunlar sekmesi">
   <img src="docs/pencere-sayfalar.png" width="400" alt="Sayfalar sekmesi">
 </p>
 
 - **Durum:** işlemci, ekran kartı, bellek ve internet; son 90 saniyenin grafikleri
 - **Sayfalar:** satıra tıklayınca sayfa LCD'de açılır, anahtarla gizlenir
-- **Işık:** bütün RGB modları ve seçtiğin herhangi bir renk
-- **Çizim:** fareyle çizdiğin klavyede aynı anda görünür; LCD'ye not da gönderilir
+- **Ses:** genel ses, uygulamaların sesi, sessize alma, çıkış cihazı
+- **Işık:** bütün RGB modları, seçtiğin herhangi bir renk ve uygulamaya göre renk kuralları
+- **Çizim:** fareyle çizdiğin klavyede aynı anda görünür; LCD'ye not gönderilir, boştayken oynayan animasyon yapılır
+- **Sayaç:** geri sayım; süre dolunca LCD'de yazar, klavye yanıp söner
+- **Oyunlar:** 5 dakikadan uzun oynanan oyunların süresi, FPS'i ve sıcaklıkları
+- **Tuşlar:** LGS profilindeki G1–G18 × M1–M3 atamaları, klavyedeki dizilişiyle
 - **Ayarlar:** otomatik geçiş, oyun modu, bildirimler, boşta animasyon, şehir, güncelleme
 
 ## Sayfalar
@@ -96,6 +109,18 @@ diğer oyunlarda exe simgesi küçültülüp titreştirilir.
   <img src="docs/6b-oyun-ayrinti.png" width="400" alt="Oyun ayrıntıları">
 </p>
 
+Oyun kapanınca özeti LCD'de görünür:
+
+<img src="docs/12-oyun-ozeti.png" width="400" alt="Oyun özeti">
+
+### Ses ve Sayaç
+Ses sayfasında 3. tuş uygulamayı seçer, 4. tuş sesini 20'şer kısar. Sayaçta 3. tuş başlatır ve durdurur, 4. tuş süreyi seçer.
+
+<p>
+  <img src="docs/10-ses.png" width="400" alt="Ses sayfası">
+  <img src="docs/11-sayac.png" width="400" alt="Sayaç sayfası">
+</p>
+
 ### İnternet
 İndirme ve yükleme hızı, TCP gecikmesi, yerel IP ve VPN durumu.
 
@@ -129,12 +154,14 @@ Ekranın altındaki 4 tuş: **1** önceki sayfa, **2** sonraki sayfa, **3 / 4** 
 | Sayfa | 3. tuş | 4. tuş |
 |---|---|---|
 | Sistem | Görev Yöneticisi'ni aç | En çok CPU kullanan işlemler |
+| Ses | Uygulama seç | Seçileni kıs |
 | Medya | Oynat / duraklat | Sonraki parça |
 | RGB | İmleç aşağı | Seçili modu uygula |
 | Hava & Piyasa | Hemen yenile | 3 günlük tahmin |
 | Haberler | Sonraki haber | Haberi tarayıcıda aç |
 | İnternet | Ağ ayarlarını aç | OpenVPN Connect'i aç |
 | Oyun | Oyun modunu aç/kapat | Ayrıntılı ölçümler |
+| Sayaç | Başlat / durdur | Süre seç |
 | Animasyon | Baştan başlat | Sonraki animasyon |
 
 Bildirim ekrandayken herhangi bir tuş önce bildirimi kapatır.

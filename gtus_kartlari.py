@@ -4,7 +4,7 @@ LGS profilini okur (yalnız okuma), G1-G18 x M1-M3 atamalarını ikonlarla yazar
   G-tuslari.html                       A4 başvuru kartı + etiketler (tarayıcıdan yazdır)
   G-tuslari-kart.png, -etiket.png      57 mm termal yazıcı için 384 px, siyah-beyaz
 Kullanım:  python gtus_kartlari.py [profil adı]
-Profil adı verilmezse varsayılan profil dışında en çok atama yapılmış profil seçilir.
+Profil adı verilmezse en çok özel atama yapılmış profil seçilir.
 """
 import base64
 import glob
@@ -374,14 +374,11 @@ def termal_png(html_metni, hedef):
 
 
 def profil_sec(profiller):
-    """LGS'nin varsayılan profili dışında en çok G tuşu atanmış profilin adı (yoksa varsayılan)."""
-    try:
-        with open(os.path.join(LGS, "settings.json"), encoding="utf-8") as f:
-            varsayilan = json.load(f).get("profiler", {}).get("defaultProfile")
-    except (OSError, ValueError):
-        varsayilan = None
-    adaylar = [a for a, (guid, _) in profiller.items() if guid != varsayilan] or list(profiller)
-    return max(adaylar, key=lambda a: len(profiller[a][1]))
+    """En çok özel atama yapılmış profilin adı. LGS'nin boş profilindeki F1-F12 ve rakam atamaları sayılmaz."""
+    def ozel(ad):
+        return sum(m is not None and not re.fullmatch(r"F?\d+", m.get("name") or "")
+                   for modlar in profiller[ad][1].values() for m in modlar.values())
+    return max(profiller, key=ozel)
 
 
 def main():

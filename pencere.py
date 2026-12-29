@@ -1,4 +1,4 @@
-"""Kontrol penceresi: canlı LCD, sayfa yönetimi, ışık, LCD'ye çizim ve ayarlar (g510_panel.py'den açılır).
+"""Kontrol penceresi: canlı LCD, sayfalar, ses, ışık, çizim, sayaç, oyun geçmişi, G tuşları ve ayarlar (g510_panel.py'den açılır).
 
 Ölçüler mantıksal birimdir: LCD görüntüsü tam 548 birim, bir LCD pikseli tam sayı ekran pikseli olacak şekilde ölçeklenir.
 Tk nesneleri başka iş parçacığında silinirse uygulamayı çökertir: pencere kapatılınca yalnız gizlenir, hiç yok edilmez.
@@ -10,14 +10,16 @@ import re
 import time
 import tkinter as tk
 from collections import deque
+from tkinter import filedialog
 
 from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageTk
 
 ZEMIN, TUS, TUS_USTU, CIZGI = "#151515", "#242322", "#33312f", "#2d2c2a"
 YAZI, SOLUK, ALARM = "#eceae6", "#97938c", "#ff5a4f"
-KENAR, EN, BOY = 32, 548, 694  # kenar boşluğu, içerik (LCD) genişliği, pencere boyu
+KENAR, EN, BOY = 32, 548, 812  # kenar boşluğu, içerik (LCD) genişliği, pencere boyu
 LCD_Y, TUS_Y, PIL_Y, SEKME_Y, IC_Y = 26, 189, 240, 314, 362
-SEKMELER = ("Durum", "Sayfalar", "Işık", "Çizim", "Ayarlar")
+SEKMELER = ("Durum", "Sayfalar", "Ses", "Işık", "Çizim", "Sayaç", "Oyunlar", "Tuşlar", "Ayarlar")
+CIZIM = SEKMELER.index("Çizim")
 GECMIS = 90  # grafikte saklanan ölçüm (sn)
 
 
@@ -62,9 +64,13 @@ class Pencere:
         self.sekme, self.vurgu, self.lcd_son = 0, YAZI, None
         self.gecmis = {ad: deque(maxlen=GECMIS) for ad in ("cpu", "gpu", "ram", "ag")}
         self.vurgulu = []  # rengi klavye ışığını izleyen öğeler
-        self.yenileyiciler = []  # saniyede bir çalışan güncellemeler
+        self.yenileyiciler = {}  # sekme etiketi -> saniyede bir (yalnız sekme açıkken) çalışan güncellemeler
+        self.kareler = []  # çizilen animasyonun kareleri
+        self.menu = tk.Menu(self.kok, tearoff=0, bg=TUS, fg=YAZI, activebackground=TUS_USTU, activeforeground=YAZI,
+                            relief="flat", font=("Segoe UI", -self.o(13)))
         self.ust_kisim()
-        for i, kur in enumerate((self.durum, self.sayfalar, self.isik, self.cizim, self.ayarlar)):
+        for i, kur in enumerate((self.durum, self.sayfalar, self.ses, self.isik, self.cizim, self.sayac, self.oyunlar,
+                                 self.tuslar_sekmesi, self.ayarlar)):
             self.etiket = f"s{i}"
             kur()
         self.sekme_sec(0)
@@ -89,6 +95,9 @@ class Pencere:
         # Bahnschrift: Windows'la gelen DIN yazısı, yalnız sayılarda
         yazitipi = ("Bahnschrift" if rakam else "Segoe UI Semibold" if kalin else "Segoe UI", -self.o(boy))
         return self.c.create_text(self.o(x), self.o(y), text=metin, fill=renk, anchor=yon, font=yazitipi, tags=self.etiket)
+
+    def izle(self, f):
+        self.yenileyiciler.setdefault(self.etiket, []).append(f)
 
     def resim(self, x, y, img, yon="nw"):
         self.resimler.append(ImageTk.PhotoImage(img, master=self.kok))
@@ -125,7 +134,7 @@ class Pencere:
             self.c.coords(top, self.o(sol), self.o(y - 6), self.o(sol + 12), self.o(y + 6))
 
         self.tikla((yol, top), lambda: (degistir(), self.yenile()))
-        self.yenileyiciler.append(yenile)
+        self.izle(yenile)
 
     def giris(self, x, y, w, is_):
         zemin = self.dik(x, y, w, 32, TUS, TUS)
@@ -158,7 +167,7 @@ class Pencere:
             d.line((0, i * self.k, izgara.width, i * self.k), fill=195)
         self.izgara = izgara.convert("RGB")
         self.kalem_son = None
-        self.c.tag_bind(lcd, "<Enter>", lambda e: self.c.configure(cursor="pencil" if self.sekme == 3 else ""))
+        self.c.tag_bind(lcd, "<Enter>", lambda e: self.c.configure(cursor="pencil" if self.sekme == CIZIM else ""))
         self.c.tag_bind(lcd, "<Leave>", lambda e: self.c.configure(cursor=""))
         for dugme, renk in ((1, 255), (3, 0)):
             self.c.tag_bind(lcd, f"<Button-{dugme}>", lambda e, r=renk: self.kalem(e, r, True))
@@ -175,12 +184,16 @@ class Pencere:
         # sekmeler
         x, self.sekme_yazi, self.sekme_yer = KENAR, [], []
         for i, ad in enumerate(SEKMELER):
-            m = self.yaz(x, SEKME_Y + 14, ad, 15, kalin=True)
+            m = self.yaz(x, SEKME_Y + 14, ad, 14, kalin=True)
             sol, _, sag, _ = self.c.bbox(m)
             self.sekme_yazi.append(m)
             self.sekme_yer.append((sol, sag))
             self.tikla((m,), lambda i=i: self.sekme_sec(i))
-            x = sag / self.olcek + 26
+            x = sag / self.olcek
+        bosluk = (EN + KENAR - x) / (len(SEKMELER) - 1)  # sekmeler LCD genişliğine yayılır
+        for i, m in enumerate(self.sekme_yazi):
+            self.c.move(m, self.o(i * bosluk), 0)
+            self.sekme_yer[i] = tuple(k + self.o(i * bosluk) for k in self.sekme_yer[i])
         self.cizgi(SEKME_Y + 32)
         self.sekme_alt = self.dik(0, 0, 1, 1, YAZI)
         self.vurgulu.append(self.sekme_alt)
@@ -193,6 +206,7 @@ class Pencere:
         sol, sag = self.sekme_yer[i]
         self.c.coords(self.sekme_alt, sol, self.o(SEKME_Y + 31), sag, self.o(SEKME_Y + 33))
         self.kok.focus_set()
+        self.g_atamalar = None  # Tuşlar sekmesi her açılışta profili yeniden okusun
         self.yenile()
 
     # ---------- sekmeler ----------
@@ -238,7 +252,7 @@ class Pencere:
                             for n, x in enumerate(d)]
                 if len(noktalar) > 1:
                     self.c.coords(egri, *(k for nokta in noktalar for k in nokta))
-            self.yenileyiciler.append(yenile)
+            self.izle(yenile)
 
     def sayfalar(self):
         g = self.g
@@ -262,7 +276,7 @@ class Pencere:
             def yenile(i=i, m=m, isaret=isaret):
                 self.c.itemconfigure(m, fill=YAZI if g.sayfa_acik(i) else SOLUK)
                 self.c.itemconfigure(isaret, text="ekranda" if g.gorunum["sayfa"] == i else "")
-            self.yenileyiciler.append(yenile)
+            self.izle(yenile)
 
     def sayfa_goster(self, i):
         if not self.g.sayfa_acik(i):
@@ -306,23 +320,124 @@ class Pencere:
             x, y = KENAR + n * w1, IC_Y + 142
             ornek, secili = self.dik(x, y, w1 - 8, 26, onaltilik(g.RGB_MODLAR[i][2])), self.dik(x, y + 30, w1 - 8, 2, YAZI)
             self.tikla((ornek,), lambda i=i: self.ayarla(rgb_mod=i))
-            self.yenileyiciler.append(lambda i=i, s=secili: self.c.itemconfigure(
+            self.izle(lambda i=i, s=secili: self.c.itemconfigure(
                 s, fill=YAZI if g.ayarlar["rgb_mod"] == i else ZEMIN))
         self.yaz(KENAR, IC_Y + 196, "Canlı modlar", 13, SOLUK)
         for n, i in enumerate(etkiler):
             x, y = KENAR + n % 2 * (EN / 2 + 8), IC_Y + 220 + n // 2 * 27
             kutu, m = self.dik(x, y - 5, 10, 10, ZEMIN, SOLUK), self.yaz(x + 22, y, g.RGB_MODLAR[i][0], 14)
             self.tikla((kutu, m), lambda i=i: self.ayarla(rgb_mod=i))
-            self.yenileyiciler.append(lambda i=i, k=kutu: self.c.itemconfigure(
+            self.izle(lambda i=i, k=kutu: self.c.itemconfigure(
                 k, fill=YAZI if g.ayarlar["rgb_mod"] == i else ZEMIN))
+
+        self.cizgi(IC_Y + 330)
+        self.yaz(KENAR, IC_Y + 356, "Uygulamaya göre", 13, SOLUK)
+        self.dugme(KENAR + EN - 200, IC_Y + 340, 200, "Bu rengi uygulamaya bağla", self.kural_menusu)
+        for n in range(6):
+            x, y = KENAR + n % 2 * (EN / 2 + 8), IC_Y + 392 + n // 2 * 22
+            ornek, ad, sil = self.dik(x, y - 6, 12, 12, ZEMIN), self.yaz(x + 22, y, "", 13), \
+                self.yaz(x + EN / 2 - 32, y, "", 13, SOLUK, "e")
+            self.tikla((sil,), lambda n=n: self.ayarla(isik_kurallari=[k for i, k in enumerate(g.ayarlar["isik_kurallari"]) if i != n]))
+
+            def kural_yenile(n=n, ornek=ornek, ad=ad, sil=sil):
+                k = g.ayarlar["isik_kurallari"][n:n + 1]
+                self.c.itemconfigure(ornek, fill=onaltilik(k[0][1]) if k else ZEMIN)
+                self.c.itemconfigure(ad, text=k[0][0] if k else "")
+                self.c.itemconfigure(sil, text="sil" if k else "")
+            self.izle(kural_yenile)
+        bos = self.yaz(KENAR, IC_Y + 392, "Örneğin bir oyun açılınca klavye turuncu olur. Rengi üstten seç, sonra uygulamaya bağla.", 13, SOLUK)
+        self.izle(lambda: self.c.itemconfigure(bos, state="hidden" if g.ayarlar["isik_kurallari"] else "normal"))
 
         def nisan_yenile():
             t, d, _ = colorsys.rgb_to_hsv(*(v / 100 for v in g.ayarlar["ozel_renk"]))
             x, y, r = self.o(KENAR) + t * w, self.o(IC_Y + 20) + d * h, self.o(6)
             self.c.coords(nisan, x - r, y - r, x + r, y + r)
             self.c.itemconfigure(nisan, width=self.o(2) if g.ayarlar["rgb_mod"] == ozel else self.o(1))
-        self.yenileyiciler.append(nisan_yenile)
+        self.izle(nisan_yenile)
 
+    def kural_menusu(self):
+        """Son kullanılan uygulamalar; seçilen, "Kendi rengin" alanındaki renge bağlanır."""
+        g = self.g
+        self.menu.delete(0, "end")
+        for exe in g.gorunum["son_uygulamalar"]:
+            self.menu.add_command(label=exe, command=lambda exe=exe: self.kural_ekle(exe))
+        if not g.gorunum["son_uygulamalar"]:
+            self.menu.add_command(label="Önce uygulamayı bir kez öne getir", state="disabled")
+        self.menu.tk_popup(self.kok.winfo_pointerx(), self.kok.winfo_pointery())
+
+    def kural_ekle(self, exe):
+        kalan = [k for k in self.g.ayarlar["isik_kurallari"] if k[0] != exe]
+        self.ayarla(isik_kurallari=([[exe, list(self.g.ayarlar["ozel_renk"])]] + kalan)[:6])
+
+    # ---------- ses ----------
+    def ses(self):
+        g = self.g
+        self.yaz(KENAR, IC_Y + 6, "Çıkış cihazı", 13, SOLUK)
+        for n in range(6):
+            y = IC_Y + 29 + n * 22
+            kutu, ad = self.dik(KENAR, y - 5, 10, 10, ZEMIN, SOLUK), self.yaz(KENAR + 22, y, "", 14)
+            self.tikla((kutu, ad), lambda n=n: self.cihaz_sec(n))
+
+            def yenile(n=n, kutu=kutu, ad=ad):
+                c = g.veri["cihazlar"][n:n + 1]
+                self.c.itemconfigure(kutu, state="normal" if c else "hidden", fill=YAZI if c and c[0][2] else ZEMIN)
+                self.c.itemconfigure(ad, text=c[0][1] if c else "")
+            self.izle(yenile)
+        self.cizgi(IC_Y + 158)
+        self.sesler = []  # satırların o an gösterdiği istek adları
+        for n in range(8):
+            y = IC_Y + 180 + n * 32
+            ad = self.yaz(KENAR, y, "", 14, kalin=n == 0)
+            x, w = KENAR + 190, 270
+            alan = self.dik(x, y - 12, w, 24, ZEMIN)  # tutması kolay olsun diye çubuktan yüksek
+            yol, dolu = self.dik(x, y - 3, w, 6, CIZGI), self.dik(x, y - 3, 1, 6, YAZI)
+            sap = self.dik(x, y - 8, 6, 16, YAZI)
+            deger = self.yaz(KENAR + EN, y, "", 14, yon="e")
+            oge = (ad, alan, yol, dolu, sap, deger)
+
+            def yaz_(yuzde, sessiz, oge=oge, x=x, w=w, y=y):
+                _, _, _, dolu, sap, deger = oge
+                son = x + w * yuzde / 100
+                renk = SOLUK if sessiz else YAZI
+                self.c.coords(dolu, self.o(x), self.o(y - 3), self.o(son), self.o(y + 3))
+                self.c.coords(sap, self.o(son - 3), self.o(y - 8), self.o(son + 3), self.o(y + 8))
+                self.c.itemconfigure(dolu, fill=renk)
+                self.c.itemconfigure(sap, fill=renk)
+                self.c.itemconfigure(deger, text="sessiz" if sessiz else f"%{yuzde}", fill=renk)
+
+            def surukle(e, n=n, x=x, w=w, yaz_=yaz_):
+                if n < len(self.sesler):
+                    yuzde = round(min(max((e.x / self.olcek - x) / w, 0), 1) * 100)
+                    self.ses_tutulan = time.monotonic()  # okunan eski değer sürgüyü geri sıçratmasın
+                    yaz_(yuzde, False)
+                    g.ses_istek.put(("seviye", self.sesler[n], yuzde))
+            for i in (alan, yol, dolu, sap):
+                self.c.tag_bind(i, "<Button-1>", surukle)
+                self.c.tag_bind(i, "<B1-Motion>", surukle)
+                self.c.tag_bind(i, "<Enter>", lambda e: self.c.configure(cursor="hand2"))
+                self.c.tag_bind(i, "<Leave>", lambda e: self.c.configure(cursor=""))
+            self.tikla((ad, deger), lambda n=n: n < len(self.sesler) and g.ses_istek.put(("sessiz", self.sesler[n], None)))
+
+            def yenile(n=n, oge=oge, yaz_=yaz_):
+                if n == 0:
+                    self.ses_satir = g.ses_satirlari()
+                    self.sesler = [k[1] for k in self.ses_satir]
+                k = self.ses_satir[n:n + 1]
+                for i in oge:
+                    self.c.itemconfigure(i, state="normal" if k else "hidden")
+                if k:
+                    self.c.itemconfigure(oge[0], text=k[0][0][:24])
+                    if time.monotonic() - self.ses_tutulan > 0.8:
+                        yaz_(*k[0][2:])
+            self.izle(yenile)
+        self.ses_tutulan = 0.0
+        self.yaz(KENAR, IC_Y + 436, "Ada ya da yüzdeye tıklayınca sessize alınır. Liste, ses çıkaran uygulamalardan oluşur.", 12, SOLUK)
+
+    def cihaz_sec(self, n):
+        if n < len(self.g.veri["cihazlar"]):
+            self.g.ses_istek.put(("cihaz", self.g.veri["cihazlar"][n][0], None))
+
+    # ---------- çizim ve animasyon ----------
     def cizim(self):
         g = self.g
         self.yaz(KENAR, IC_Y + 8, "Ekrana çiz", 14, kalin=True)
@@ -332,13 +447,82 @@ class Pencere:
         self.dugme(KENAR + w + 8, IC_Y + 54, w, "Bu sayfanın üstüne çiz", lambda: self.cizim_baslat(True))
         self.dugme(KENAR + 2 * (w + 8), IC_Y + 54, w, "Temizle", lambda: self.cizim_baslat(False))
         self.yaz(KENAR, IC_Y + 108, "Çizim, klavyedeki bir LCD tuşuna basınca ya da burada bitirince kapanır.", 13, SOLUK)
-        self.cizgi(IC_Y + 136)
-        self.yaz(KENAR, IC_Y + 164, "Not gönder", 14, kalin=True)
-        self.yaz(KENAR, IC_Y + 188, "Klavye ekranında 12 saniye görünür, ışık yanıp söner.", 13, SOLUK)
-        self.not_kutusu = self.giris(KENAR, IC_Y + 210, EN - 108, self.not_gonder)
-        self.dugme(KENAR + EN - 100, IC_Y + 210, 100, "Gönder", self.not_gonder)
-        self.yenileyiciler.append(lambda: self.c.itemconfigure(
+        self.cizgi(IC_Y + 130)
+        self.yaz(KENAR, IC_Y + 154, "Animasyonun", 14, kalin=True)
+        self.anim_durum = self.yaz(KENAR + EN, IC_Y + 154, "", 13, SOLUK, "e")
+        self.yaz(KENAR, IC_Y + 178, "Çiz, kareyi ekle, biraz değiştir, yine ekle. Boştayken diğer animasyonlarla sırayla oynar.", 13, SOLUK)
+        w4 = (EN - 24) / 4
+        for i, (ad, is_) in enumerate((("Kareyi ekle", self.kare_ekle), ("Son kareyi sil", self.kare_sil),
+                                       ("Kaydet ve oynat", self.anim_kaydet), ("GIF yükle…", self.gif_yukle))):
+            self.dugme(KENAR + i * (w4 + 8), IC_Y + 200, w4, ad, is_)
+        self.anim_sil = self.yaz(KENAR, IC_Y + 252, "", 13, SOLUK)
+        self.tikla((self.anim_sil,), self.anim_temizle)
+        self.cizgi(IC_Y + 274)
+        self.yaz(KENAR, IC_Y + 298, "Not gönder", 14, kalin=True)
+        self.yaz(KENAR, IC_Y + 322, "Klavye ekranında 12 saniye görünür, ışık yanıp söner.", 13, SOLUK)
+        self.not_kutusu = self.giris(KENAR, IC_Y + 342, EN - 108, self.not_gonder)
+        self.dugme(KENAR + EN - 100, IC_Y + 342, 100, "Gönder", self.not_gonder)
+        self.anim_mesaj = ""
+
+        def anim_yenile():
+            kayitli = len(g.kendi_anim.kareler)
+            self.c.itemconfigure(self.anim_durum, text=self.anim_mesaj or (f"{len(self.kareler)} kare hazır" if self.kareler
+                                 else f"kayıtlı: {kayitli} kare" if kayitli else ""))
+            self.c.itemconfigure(self.anim_sil, text="Kayıtlı animasyonu sil" if kayitli else "")
+        self.izle(anim_yenile)
+        self.izle(lambda: self.c.itemconfigure(
             self.cizim_dugme, text="Çizimi bitir" if g.gorunum["cizim"] is not None else "Boş ekrana çiz"))
+
+    def kare_ekle(self):
+        cizim = self.g.gorunum["cizim"]
+        self.anim_mesaj = "" if cizim is not None else "önce ekrana bir şey çiz"
+        if cizim is not None and len(self.kareler) < self.g.kendi_anim.EN_COK:
+            self.kareler.append(cizim.copy())
+        self.yenile()
+
+    def kare_sil(self):
+        self.anim_mesaj = ""
+        if self.kareler:
+            self.kareler.pop()
+            if self.kareler:  # kaldığı yerden devam edilebilsin
+                self.g.gorunum["cizim"] = self.kareler[-1].copy()
+        self.yenile()
+
+    def anim_oynat(self):
+        self.g.gorunum["cizim"] = None
+        self.g.pencere_istek.put(("anim", None))
+        self.yenile()
+
+    def anim_kaydet(self):
+        if self.kareler:
+            self.g.kendi_anim.ayarla(self.kareler, [0.2] * len(self.kareler))
+            self.kareler, self.anim_mesaj = [], ""
+            self.g.kendi_anim.kaydet()
+        if self.g.kendi_anim.kareler:
+            self.anim_oynat()
+        else:
+            self.anim_mesaj = "önce en az bir kare ekle"
+            self.yenile()
+
+    def gif_yukle(self):
+        yol = filedialog.askopenfilename(parent=self.kok, title="Animasyon seç",
+                                         filetypes=[("GIF ve görseller", "*.gif *.png *.webp *.jpg *.jpeg")])
+        if not yol:
+            return
+        try:
+            self.g.kendi_anim.yukle(yol)
+            self.g.kendi_anim.kaydet()
+        except Exception as e:
+            print("animasyon yüklenemedi:", yol, e)
+            self.anim_mesaj = "bu dosya açılamadı"
+            return self.yenile()
+        self.anim_mesaj = ""
+        self.anim_oynat()
+
+    def anim_temizle(self):
+        self.g.kendi_anim.ayarla([], [])
+        self.g.kendi_anim.kaydet()
+        self.yenile()
 
     def cizim_baslat(self, ustune):
         g = self.g
@@ -354,7 +538,7 @@ class Pencere:
             self.yenile()
 
     def kalem(self, e, renk, yeni=False):
-        if yeni and self.sekme == 3 and self.g.gorunum["cizim"] is None:
+        if yeni and self.sekme == CIZIM and self.g.gorunum["cizim"] is None:
             self.cizim_baslat(False)
         img = self.g.gorunum["cizim"]
         if img is None:
@@ -374,6 +558,102 @@ class Pencere:
             self.g.bildirimler.append(("Not", metin, ""))
             self.not_kutusu.delete(0, "end")
 
+    # ---------- sayaç ----------
+    def sayac(self):
+        g = self.g
+        durum = self.yaz(KENAR, IC_Y + 8, "", 13, SOLUK)
+        sure = self.yaz(KENAR - 4, IC_Y + 66, "", 88, rakam=True)
+        yol = self.dik(KENAR, IC_Y + 124, EN, 6, CIZGI)
+        dolu = self.dik(KENAR, IC_Y + 124, 1, 6, YAZI)
+        w = (EN - 16) / 3
+        baslat = self.dugme(KENAR, IC_Y + 150, w, "", lambda: (g.sayac_baslat_durdur(time.monotonic()), self.yenile()))
+        self.dugme(KENAR + w + 8, IC_Y + 150, w, "Sıfırla", lambda: (g.sayac_sec(g.sayac["sec"]), self.yenile()))
+        self.dugme(KENAR + 2 * (w + 8), IC_Y + 150, w, "LCD'de göster", lambda: self.sayfa_goster(g.SAYFA_NO[g.sayfa_sayac]))
+        self.yaz(KENAR, IC_Y + 222, "Süre", 13, SOLUK)
+        for i, (ad, _, _) in enumerate(g.SAYACLAR):
+            x, y = KENAR + i % 2 * (EN / 2 + 8), IC_Y + 248 + i // 2 * 27
+            kutu, m = self.dik(x, y - 5, 10, 10, ZEMIN, SOLUK), self.yaz(x + 22, y, ad, 14)
+            self.tikla((kutu, m), lambda i=i: (g.sayac_sec(i), self.yenile()))
+            self.izle(lambda i=i, k=kutu: self.c.itemconfigure(k, fill=YAZI if g.sayac["sec"] == i else ZEMIN))
+        self.yaz(KENAR, IC_Y + 340, "Süre dolunca LCD'de yazar, klavye 8 saniye yanıp söner. Işık kapalı olsa da yanar.", 13, SOLUK)
+
+        def yenile():
+            t = time.monotonic()
+            kalan, (_, calis, mola) = g.sayac_kalan(t), g.SAYACLAR[g.sayac["sec"]]
+            tam = (mola if g.sayac["mola"] else calis) * 60
+            sn = int(kalan + 0.999)
+            self.c.itemconfigure(sure, text=f"{sn // 60:02d}:{sn % 60:02d}")
+            self.c.coords(dolu, self.o(KENAR), self.o(IC_Y + 124), self.o(KENAR + EN * kalan / tam), self.o(IC_Y + 130))
+            self.c.itemconfigure(durum, text=("mola" if g.sayac["mola"] else "çalışma") if mola and g.sayac["bitis"]
+                                 else "sürüyor" if g.sayac["bitis"] else "duraklatıldı" if kalan < tam else "hazır")
+            self.c.itemconfigure(baslat, text="Durdur" if g.sayac["bitis"] else "Sürdür" if kalan < tam else "Başlat")
+        self.izle(yenile)
+
+    # ---------- oyun geçmişi ----------
+    def oyunlar(self):
+        g = self.g
+        toplam = self.yaz(KENAR, IC_Y + 8, "", 14, kalin=True)
+        for x, ad, yon in ((172, "Tarih", "w"), (356, "Süre", "e"), (440, "FPS (%1)", "e"), (EN, "En sıcak GPU/CPU", "e")):
+            self.yaz(KENAR + x, IC_Y + 40, ad, 12, SOLUK, yon)
+        self.cizgi(IC_Y + 54)
+        satirlar = []
+        for n in range(11):
+            y = IC_Y + 74 + n * 32
+            satirlar.append([self.yaz(KENAR, y, "", 14), self.yaz(KENAR + 172, y, "", 13, SOLUK)]
+                            + [self.yaz(KENAR + x, y, "", 13, yon="e") for x in (356, 440, EN)])
+        bos = self.yaz(KENAR, IC_Y + 78, "", 13, SOLUK)
+
+        def yenile():
+            kayitlar = g.oyunlari_oku()
+            self.c.itemconfigure(toplam, text=f"{len(kayitlar)} oturum, toplam {g.sure_metni(sum(k['sure'] for k in kayitlar))}"
+                                 if kayitlar else "Henüz oyun yok")
+            self.c.itemconfigure(bos, text="" if kayitlar else "Tam ekran bir oyunu en az 5 dakika oynayıp kapatınca özeti burada birikir.")
+            for n, satir in enumerate(satirlar):
+                k = kayitlar[-1 - n] if n < len(kayitlar) else None
+                metinler = ("",) * 5 if k is None else (
+                    (k["ad"] or "?")[:22], k["tarih"], g.sure_metni(k["sure"]),
+                    f"{k['fps']} ({k['dusuk']})" if k["fps"] else "–",
+                    " / ".join(f"{k[a]}°" if k[a] else "–" for a in ("gpu", "cpu")))
+                for oge, metin in zip(satir, metinler):
+                    self.c.itemconfigure(oge, text=metin)
+        self.izle(yenile)
+
+    # ---------- G tuşları ----------
+    def tuslar_sekmesi(self):
+        """Tuşlar klavyedeki dizilişiyle: üçer sütunluk ikişer sıra, üç öbek."""
+        profil_yazi = self.yaz(KENAR, IC_Y + 8, "", 14, kalin=True)
+        self.g_mod, self.g_atamalar, x = "M1", None, KENAR + EN
+        for mod in ("M3", "M2", "M1"):
+            m = self.yaz(x, IC_Y + 8, mod, 14, yon="e", kalin=True)
+            x -= 38
+            self.tikla((m,), lambda mod=mod: (setattr(self, "g_mod", mod), self.yenile()))
+            self.izle(lambda m=m, mod=mod: self.c.itemconfigure(m, fill=YAZI if self.g_mod == mod else SOLUK))
+        w, yazilar = (EN - 12) / 3, []
+        for i in range(18):
+            x, y = KENAR + i % 3 * (w + 6), IC_Y + 32 + i // 3 * 56 + i // 6 * 16
+            self.dik(x, y, w, 50, TUS)
+            self.yaz(x + 10, y + 14, f"G{i + 1}", 12, SOLUK)
+            yazilar.append(self.yaz(x + 10, y + 33, "", 13))
+        self.yaz(KENAR, IC_Y + 420, "LGS'deki profilinden okunur, buradan değiştirilmez. Profil değişince sekmeyi yeniden aç.", 12, SOLUK)
+
+        def yenile():
+            if self.g_atamalar is None:
+                import gtus_kartlari
+                try:
+                    profiller = gtus_kartlari.profilleri_oku()
+                    ad = gtus_kartlari.profil_sec(profiller)
+                    self.g_atamalar = profiller[ad][1]
+                    self.c.itemconfigure(profil_yazi, text=f"Profil: {ad}")
+                except Exception as e:
+                    print("G tuşları okunamadı:", type(e).__name__, e)
+                    self.g_atamalar = {}
+                    self.c.itemconfigure(profil_yazi, text="LGS profili okunamadı")
+            for i, m in enumerate(yazilar):
+                makro = self.g_atamalar.get(f"G{i + 1}", {}).get(self.g_mod)
+                ad = makro.get("name") or "" if makro is not None else ""
+                self.c.itemconfigure(m, text=(ad[:1].replace("i", "İ").upper() + ad[1:])[:26] or "boş", fill=YAZI if ad else SOLUK)
+        self.izle(yenile)
+
     def ayarlar(self):
         g = self.g
         y = IC_Y + 14
@@ -391,7 +671,7 @@ class Pencere:
             m = self.yaz(x, y, f"{dk} dk" if dk else "Kapalı", 14, yon="e")
             x = self.c.bbox(m)[0] / self.olcek - 20
             self.tikla((m,), lambda dk=dk: self.ayarla(bosta_dk=dk))
-            self.yenileyiciler.append(lambda m=m, dk=dk: self.c.itemconfigure(
+            self.izle(lambda m=m, dk=dk: self.c.itemconfigure(
                 m, fill=self.vurgu if g.ayarlar["bosta_dk"] == dk else SOLUK))
         self.cizgi(y + 20)
         y += 46
@@ -400,7 +680,7 @@ class Pencere:
         self.sehir_kutusu = self.giris(KENAR + EN - 268, y - 16, 180, self.sehir_kaydet)
         self.sehir_kutusu.insert(0, g.ayarlar["sehir"])
         self.dugme(KENAR + EN - 80, y - 16, 80, "Kaydet", self.sehir_kaydet)
-        self.yenileyiciler.append(lambda: self.c.itemconfigure(su_an, text=f"şu an {g.veri['konum'] or 'bilinmiyor'}"))
+        self.izle(lambda: self.c.itemconfigure(su_an, text=f"şu an {g.veri['konum'] or 'bilinmiyor'}"))
         self.cizgi(y + 26)
         y += 42
         w = (EN - 16) / 3
@@ -409,7 +689,7 @@ class Pencere:
         self.dugme(KENAR + 2 * (w + 8), y, w, "Yeniden başlat", lambda: (g.yeniden_baslat.set(), g.cikis.set()))
         self.yaz(KENAR, y + 52, f"Sürüm {g.SURUM}. Güncelleme sonucu LCD'de görünür. Şehri boş bırakırsan konum Windows'tan alınır.",
                  12, SOLUK)
-        self.yenileyiciler.append(lambda: self.c.itemconfigure(
+        self.izle(lambda: self.c.itemconfigure(
             gun, text=f"{g.veri['guncelleme'][0]} sürümünü kur" if g.veri["guncelleme"] else "Güncelleme var mı?"))
 
     def sehir_kaydet(self):
@@ -435,7 +715,7 @@ class Pencere:
 
     def yenile(self):
         g, pil = self.g, self.g.veri["pil"]
-        for f in self.yenileyiciler:
+        for f in self.yenileyiciler.get(f"s{self.sekme}", ()):
             f()
         for m, ad in zip(self.tuslar, ("Önceki sayfa", "Sonraki sayfa", *tus_adlari(g.SAYFALAR[g.gorunum["sayfa"]][3]))):
             self.c.itemconfigure(m, text=ad)
@@ -468,7 +748,8 @@ class Pencere:
                     self.gecmis[ad].append(x)
             if not g._k32.WaitForSingleObject(g.pencere_olayi, 0):  # 0 = pencere istendi
                 self.goster()
-            if self.kok.state() == "normal":
+            acik = g.gorunum["pencere"] = self.kok.state() == "normal"
+            if acik:
                 vurgu = vurgu_rengi(g.rgb["renk"])
                 if vurgu != self.vurgu:
                     self.vurgu = vurgu
