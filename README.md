@@ -24,7 +24,7 @@ ekran koruyucu animasyonlar: hepsi tek bir `.exe` içinde, canlı bir kontrol pe
 - **Otomatik geçişler:** oyun açılınca oyun sayfası, medya başlayınca medya sayfası, boştayken animasyonlar
 - **Windows bildirimleri** (WhatsApp, Discord, e-posta…) ekranda gösterilir; klavye uygulamanın renginde yanıp söner
 - **Ses seviyesi** göstergesi ve **mikrofon sessiz** uyarısı
-- **G533 kulaklık pili:** yüzde, şarj, bağlantı ve düşük pil uyarısı (LGS ya da G HUB gerekmeden)
+- **G533 kulaklık pili:** yüzde, tahmini kalan süre, şarj geçmişi, düşük pil uyarısı (LGS ya da G HUB gerekmeden)
 - **18 RGB ışık modu:** kendi rengin, gökkuşağı, nefes, sistem yüküne ya da GPU sıcaklığına göre renk, izlenen platformun rengi…
 - **Oyun modu:** oyunun logosu, FPS, %1 düşük, kare süresi, GPU/CPU yük ve sıcaklıkları (RTSS ve MSI Afterburner ile)
 - **Tepsi simgesi** menüsü ve **otomatik güncelleme**
@@ -45,6 +45,9 @@ Tepsi simgesine tıklayınca ya da exe yeniden açılınca gelir. Üstteki ekran
 </p>
 <p>
   <img src="docs/pencere-oyunlar.png" width="400" alt="Oyunlar sekmesi">
+  <img src="docs/pencere-kulaklik.png" width="400" alt="Kulaklık sekmesi">
+</p>
+<p>
   <img src="docs/pencere-sayfalar.png" width="400" alt="Sayfalar sekmesi">
 </p>
 
@@ -55,6 +58,8 @@ Tepsi simgesine tıklayınca ya da exe yeniden açılınca gelir. Üstteki ekran
 - **Çizim:** fareyle çizdiğin klavyede aynı anda görünür; LCD'ye not gönderilir, boştayken oynayan animasyon yapılır
 - **Sayaç:** geri sayım; süre dolunca LCD'de yazar, klavye yanıp söner
 - **Oyunlar:** 5 dakikadan uzun oynanan oyunların süresi, FPS'i ve sıcaklıkları
+- **Kulaklık:** G533'ün tahmini kalan süresi, son şarjdan beri kullanımı, 7 günlük pil grafiği, şarj geçmişi ve
+  altı kullanımdan sonra pil sağlığı
 - **Tuşlar:** LGS profilindeki G1–G18 × M1–M3 atamaları, klavyedeki dizilişiyle
 - **Ayarlar:** otomatik geçiş, oyun modu, bildirimler, boşta animasyon, şehir, güncelleme
 

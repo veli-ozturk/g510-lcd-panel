@@ -25,7 +25,7 @@ idle screensaver animations — all in a single `.exe`, with a live control wind
 - **Automatic switching:** game page when a game starts, media page when playback starts, animations when idle
 - **Windows notifications** (WhatsApp, Discord, e-mail…) shown on the LCD; the keyboard flashes in the app's color
 - **Volume** overlay and **microphone muted** indicator
-- **G533 headset battery:** percentage, charging, connection and low-battery alerts (no LGS or G HUB needed)
+- **G533 headset battery:** percentage, estimated time left, charge history and low-battery alerts (no LGS or G HUB needed)
 - **18 RGB lighting modes:** any custom color, rainbow, breathing, color by system load or GPU temperature, the color of the platform you're watching…
 - **Game mode:** the game's logo, FPS, 1% low, frame time, GPU/CPU load and temperatures (via RTSS and MSI Afterburner)
 - **Tray icon** menu and **automatic updates**
@@ -46,6 +46,9 @@ of the keyboard lighting, and the 4 keys below it can be clicked.
 </p>
 <p>
   <img src="docs/pencere-oyunlar.png" width="400" alt="Games tab">
+  <img src="docs/pencere-kulaklik.png" width="400" alt="Headset tab">
+</p>
+<p>
   <img src="docs/pencere-sayfalar.png" width="400" alt="Pages tab">
 </p>
 
@@ -56,6 +59,8 @@ of the keyboard lighting, and the 4 keys below it can be clicked.
 - **Çizim (Drawing):** what you draw with the mouse appears on the keyboard instantly; you can also send a note or build the idle animation
 - **Sayaç (Timer):** countdown; when it ends the LCD says so and the keyboard flashes
 - **Oyunlar (Games):** play time, FPS and temperatures of games played for over 5 minutes
+- **Kulaklık (Headset):** G533 estimated time left, use since the last charge, 7-day battery graph, charge history and,
+  after six discharge cycles, battery health
 - **Tuşlar (Keys):** the G1–G18 × M1–M3 assignments of your LGS profile, laid out like the keyboard
 - **Ayarlar (Settings):** automatic switching, game mode, notifications, idle animation, city, updates
 

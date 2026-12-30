@@ -1,4 +1,4 @@
-"""Kontrol penceresi: canlı LCD, sayfalar, ses, ışık, çizim, sayaç, oyun geçmişi, G tuşları ve ayarlar (g510_panel.py'den açılır).
+"""Kontrol penceresi: canlı LCD, sayfalar, ses, ışık, çizim, sayaç, oyun geçmişi, kulaklık pili, G tuşları ve ayarlar (g510_panel.py'den açılır).
 
 Ölçüler mantıksal birimdir: LCD görüntüsü tam 548 birim, bir LCD pikseli tam sayı ekran pikseli olacak şekilde ölçeklenir.
 Tk nesneleri başka iş parçacığında silinirse uygulamayı çökertir: pencere kapatılınca yalnız gizlenir, hiç yok edilmez.
@@ -18,7 +18,7 @@ ZEMIN, TUS, TUS_USTU, CIZGI = "#151515", "#242322", "#33312f", "#2d2c2a"
 YAZI, SOLUK, ALARM = "#eceae6", "#97938c", "#ff5a4f"
 KENAR, EN, BOY = 32, 548, 812  # kenar boşluğu, içerik (LCD) genişliği, pencere boyu
 LCD_Y, TUS_Y, PIL_Y, SEKME_Y, IC_Y = 26, 189, 240, 314, 362
-SEKMELER = ("Durum", "Sayfalar", "Ses", "Işık", "Çizim", "Sayaç", "Oyunlar", "Tuşlar", "Ayarlar")
+SEKMELER = ("Durum", "Sayfalar", "Ses", "Işık", "Çizim", "Sayaç", "Oyunlar", "Kulaklık", "Tuşlar", "Ayarlar")
 CIZIM = SEKMELER.index("Çizim")
 GECMIS = 90  # grafikte saklanan ölçüm (sn)
 
@@ -69,7 +69,7 @@ class Pencere:
         self.menu = tk.Menu(self.kok, tearoff=0, bg=TUS, fg=YAZI, activebackground=TUS_USTU, activeforeground=YAZI,
                             relief="flat", font=("Segoe UI", -self.o(13)))
         self.ust_kisim()
-        for i, kur in enumerate((self.durum, self.sayfalar, self.ses, self.isik, self.cizim, self.sayac, self.oyunlar,
+        for i, kur in enumerate((self.durum, self.sayfalar, self.ses, self.isik, self.cizim, self.sayac, self.oyunlar, self.kulaklik,
                                  self.tuslar_sekmesi, self.ayarlar)):
             self.etiket = f"s{i}"
             kur()
@@ -618,6 +618,81 @@ class Pencere:
                     self.c.itemconfigure(oge, text=metin)
         self.izle(yenile)
 
+    # ---------- kulaklık pili ----------
+    def kulaklik(self):
+        g, etiket = self.g, self.etiket
+        orta = KENAR + EN / 2 + 8
+        baslik = self.yaz(KENAR, IC_Y + 8, "", 13, SOLUK)
+        kullanim = self.yaz(KENAR, IC_Y + 38, "", 28, rakam=True)
+        self.yaz(orta, IC_Y + 8, "Tahmini kalan", 13, SOLUK)
+        kalan_yazi = self.yaz(orta, IC_Y + 38, "", 28, rakam=True)
+        self.yaz(KENAR, IC_Y + 82, "Son 7 gün", 13, SOLUK)
+        self.yaz(KENAR + EN, IC_Y + 82, "kalın: şarjda", 12, SOLUK, "e")
+        ust, boy = IC_Y + 98, 90
+        for oran in (0, 0.5, 1):
+            self.cizgi(ust + boy * oran)
+        for x, ad, yon in ((0, "Başlangıç", "w"), (270, "Pil", "e"), (400, "Kullanım", "e"), (EN, "Tam şarjla", "e")):
+            self.yaz(KENAR + x, IC_Y + 236, ad, 12, SOLUK, yon)
+        self.cizgi(IC_Y + 250)
+        satirlar = [[self.yaz(KENAR + x, IC_Y + 268 + n * 25, "", 13, yon=yon)
+                     for x, yon in ((0, "w"), (270, "e"), (400, "e"), (EN, "e"))] for n in range(6)]
+        saglik = self.yaz(KENAR, IC_Y + 436, "", 12, SOLUK)
+        self.pil_cizilen = None
+
+        def grafik(simdi):
+            """Örnekleri 7 günlük eksene çizer; 15 dakikadan uzun boşlukta (kulaklık kapalı) çizgi kesilir."""
+            self.c.delete("pil_grafik")
+            etiketler, sol = (etiket, "pil_grafik"), simdi - 7 * 86400
+
+            def konum(an):
+                return KENAR + EN * (an - sol) / (7 * 86400)
+            parca = []
+            for o in [*(o for o in g.pil_gecmisi["ornekler"] if o[0] >= sol), None]:
+                kopuk = o is None or parca and (o[0] - parca[-1][0] > 900 or o[2] != parca[-1][2])
+                if kopuk and parca:
+                    if o and o[0] - parca[-1][0] <= 900:  # şarja takma anında çizgi sürsün
+                        parca.append([o[0], o[1], parca[-1][2]])
+                    if len(parca) == 1:
+                        parca.append([parca[0][0] + 600, *parca[0][1:]])
+                    noktalar = [k for an, y, _ in parca for k in (self.o(konum(an)), self.o(ust + boy * (1 - y / 100)))]
+                    self.c.create_line(*noktalar, fill=YAZI, width=self.o(4 if parca[0][2] else 1.5), tags=etiketler)
+                    parca = []
+                if o:
+                    parca.append(o)
+            gun = time.localtime(simdi)
+            gece = simdi - gun.tm_hour * 3600 - gun.tm_min * 60 - gun.tm_sec
+            for i in range(8):
+                ogle = gece - i * 86400 + 43200
+                if KENAR + 12 <= konum(ogle) <= KENAR + EN - 12:
+                    self.c.create_text(self.o(konum(ogle)), self.o(ust + boy + 14), text=g.GUNLER[time.localtime(ogle).tm_wday],
+                                       fill=SOLUK, anchor="center", font=("Segoe UI", -self.o(12)), tags=etiketler)
+
+        def yenile():
+            gecmis, simdi = g.pil_gecmisi, time.time()
+            devir, kalan = gecmis["devir"], g.pil_kalan()
+            self.c.itemconfigure(baslik, text="Son şarjdan beri kullanım" if devir and devir["sarjdan"] else "Takip başladığından beri kullanım")
+            self.c.itemconfigure(kullanim, text=g.sure_metni(devir["acik"]) if devir else "–")
+            self.c.itemconfigure(kalan_yazi, text=g.tahmin_metni(kalan) if kalan else "şarj oluyor" if g.veri["pil"] and g.veri["pil"][1]
+                                 else "ölçülüyor" if g.veri["pil"] else "–", fill=YAZI if kalan else SOLUK)
+            anahtar = len(gecmis["ornekler"]), gecmis["ornekler"][-1:], int(simdi // 600)
+            if anahtar != self.pil_cizilen:
+                self.pil_cizilen = anahtar
+                grafik(simdi)
+            for n, satir in enumerate(satirlar):
+                d = gecmis["devirler"][-1 - n] if n < len(gecmis["devirler"]) else None
+                tam = d and g.pil_tam_sure(d)
+                metinler = ("",) * 4 if d is None else (
+                    time.strftime("%d.%m.%Y %H:%M", time.localtime(d["bas"])), f"%{d['ilk']} → %{d['son']}", g.sure_metni(d["acik"]),
+                    g.tahmin_metni(tam) if tam else "–")
+                for oge, metin in zip(satir, metinler):
+                    self.c.itemconfigure(oge, text=metin)
+            if not gecmis["devirler"]:
+                self.c.itemconfigure(satirlar[0][0], text="Kulaklığı ilk kez şarja taktığında bu kullanımın özeti buraya yazılır.")
+            s = g.pil_sagligi()
+            self.c.itemconfigure(saglik, text=f"Pil sağlığı: tam şarj ilk ölçümlerde {g.tahmin_metni(s[0])}, son ölçümlerde {g.tahmin_metni(s[1])} gidiyor."
+                                 if s else "Pil sağlığı karşılaştırması altı kullanımdan sonra çıkar. Süreler tahminidir.")
+        self.izle(yenile)
+
     # ---------- G tuşları ----------
     def tuslar_sekmesi(self):
         """Tuşlar klavyedeki dizilişiyle: üçer sütunluk ikişer sıra, üç öbek."""
@@ -723,6 +798,7 @@ class Pencere:
         renk = ALARM if pil and not pil[1] and yuzde <= g.PIL_UYARI[0] else YAZI
         self.c.itemconfigure(self.pil_yuzde, text=f"%{yuzde}" if pil else "–", fill=renk if pil else SOLUK)
         self.c.itemconfigure(self.pil_durum, text="kapalı ya da takılı değil" if not pil else "şarj oluyor" if pil[1]
+                             else f"yaklaşık {g.tahmin_metni(kalan)} kaldı" if (kalan := g.pil_kalan())
                              else "şarj et" if renk == ALARM else "bağlı")
         for i, b in enumerate(self.pil_bolme):
             self.c.itemconfigure(b, fill=renk if i < round(yuzde / 4) else CIZGI)

@@ -18,7 +18,7 @@ from itertools import zip_longest
 import psutil
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
-SURUM = "2.0.1"
+SURUM = "2.1.0"
 GITHUB_DEPO = "veli-ozturk/g510-lcd-panel"
 DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LCD\x64\LogitechLcd.dll"
 LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"
@@ -27,6 +27,7 @@ KLASOR = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os
 AYAR_DOSYASI = os.path.join(KLASOR, "ayarlar.json")
 KAYIT_DOSYASI = os.path.join(KLASOR, "g510_panel.log")
 OYUN_DOSYASI = os.path.join(KLASOR, "oyunlar.json")  # biten oyunların özetleri
+PIL_DOSYASI = os.path.join(KLASOR, "pil.json")  # kulaklık pilinin geçmişi
 ANIM_DOSYASI = os.path.join(KLASOR, "animasyonum.gif")
 OPENVPN = r"C:\Program Files\OpenVPN Connect\OpenVPNConnect.exe"
 HABER_KAYNAKLARI = [("TÜRKİYE", "BBC Türkçe", "https://feeds.bbci.co.uk/turkce/rss.xml"),
@@ -375,22 +376,29 @@ def oyun_takip(pid, ad, simdi):
                 oturum[anahtar] = max(oturum[anahtar] or 0, round(isi))
 
 
-def oyunlari_oku():
+def json_oku(yol, bos):
     try:
-        with open(OYUN_DOSYASI, encoding="utf-8") as f:
+        with open(yol, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
-        return []
+        return bos
+
+
+def json_yaz(yol, icerik):
+    try:
+        with open(yol + ".yeni", "w", encoding="utf-8") as f:  # yarım yazma geçmişi silmesin
+            json.dump(icerik, f, ensure_ascii=False)
+        os.replace(yol + ".yeni", yol)
+    except OSError as e:
+        print("kaydedilemedi:", yol, e)
+
+
+def oyunlari_oku():
+    return json_oku(OYUN_DOSYASI, [])
 
 
 def oyun_kaydet(kayit):
-    try:
-        yeni = OYUN_DOSYASI + ".yeni"  # yarım yazma geçmişi silmesin
-        with open(yeni, "w", encoding="utf-8") as f:
-            json.dump(oyunlari_oku()[-499:] + [kayit], f, ensure_ascii=False)
-        os.replace(yeni, OYUN_DOSYASI)
-    except OSError as e:
-        print("oyun özeti kaydedilemedi:", e)
+    json_yaz(OYUN_DOSYASI, oyunlari_oku()[-499:] + [kayit])
 
 
 def sure_metni(sn):
@@ -813,7 +821,80 @@ def kulaklik_olayi(durum, pil):
     return "Şarj oluyor" if onceki and sarjda and not sarjdaydi else None
 
 
+# ornekler: [an, %, şarjda mı]; devir: süren kullanım, devirler: şarja takılınca biten kullanımlar
+# {"bas": an, "ilk": %, "son": %, "acik": kulaklığın şarjsız açık kaldığı sn, "sarjdan": şarjdan çıkınca mı başladı}
+pil_gecmisi = {"ornekler": [], "devir": None, "devirler": []}
+PIL_ORNEK_SN = 300
+PIL_ORNEK_GUN = 8
+
+
+def pil_gecmisi_yukle():
+    j = json_oku(PIL_DOSYASI, {})
+    if type(j) is dict and all(type(j.get(k)) is list for k in ("ornekler", "devirler")):
+        pil_gecmisi.update({k: j.get(k) for k in pil_gecmisi})
+
+
+def pil_takip(pil, simdi, onceki):
+    """Yeni okumayı geçmişe işler. onceki: (an, pil) son okuma ya da None; dosyaya yazılması gerekiyorsa True döner."""
+    g = pil_gecmisi
+    if not pil:
+        return False
+    yuzde, sarjda = pil
+    devir = g["devir"]
+    # panel ya da kulaklık kapalıyken şarj edilmişse yalnız yüzdenin yükseldiği görülür
+    doldu = devir and not sarjda and yuzde >= devir["son"] + 10
+    degisti = False
+    if devir and (sarjda or doldu):
+        if devir["ilk"] - devir["son"] >= 5 and devir["acik"] >= 600:  # kısa çıkar-tak kullanım sayılmaz
+            g["devirler"] = g["devirler"][-499:] + [devir]
+        g["devir"], degisti = None, True
+    if not sarjda:
+        if g["devir"] is None:
+            g["devir"] = {"bas": simdi, "ilk": yuzde, "son": yuzde, "acik": 0,
+                          "sarjdan": bool(doldu or onceki and onceki[1] and onceki[1][1])}
+            degisti = True
+        elif onceki and onceki[1] and not onceki[1][1] and 0 < simdi - onceki[0] < 60:  # kapalı ve uyku süresi sayılmaz
+            g["devir"]["acik"] += simdi - onceki[0]
+        g["devir"]["son"] = min(g["devir"]["son"], yuzde)  # gerilim oynayınca yüzde bir ileri bir geri gidiyor
+    son = g["ornekler"][-1] if g["ornekler"] else None
+    if son is None or bool(son[2]) != sarjda or not 0 <= simdi - son[0] < PIL_ORNEK_SN:
+        g["ornekler"] = [o for o in g["ornekler"] if o[0] > simdi - PIL_ORNEK_GUN * 86400] + [[round(simdi), yuzde, int(sarjda)]]
+        degisti = True
+    return degisti
+
+
+def tahmin_metni(sn):
+    """Tahmini süre: ölçümün kaldırmayacağı kesinlik verilmez (3 saatten fazlası tam saat, azı 10 dk'ya yuvarlı)."""
+    return f"{round(sn / 3600)} sa" if sn >= 10800 else sure_metni(max(round(sn / 600), 1) * 600)
+
+
+def pil_tam_sure(devir):
+    """Bu kullanımdaki hızla %100 pilin kaç sn gideceği; ölçüm için düşüş azsa None."""
+    dusus = devir["ilk"] - devir["son"]
+    return devir["acik"] * 100 / dusus if dusus >= 15 and devir["acik"] >= 1800 else None
+
+
+def pil_kalan():
+    """Tahmini kalan süre (sn): bu kullanımın, yeterli değilse son üç kullanımın hızıyla. Veri yoksa ya da şarjdaysa None."""
+    if not veri["pil"] or veri["pil"][1]:
+        return None
+    devir = pil_gecmisi["devir"]
+    tam = devir and pil_tam_sure(devir)
+    if not tam:
+        eski = [t for d in pil_gecmisi["devirler"] if (t := pil_tam_sure(d))][-3:]
+        tam = sum(eski) / len(eski) if eski else None
+    return tam and tam * veri["pil"][0] / 100
+
+
+def pil_sagligi():
+    """(ilk üç, son üç) ölçülebilir kullanımın tam şarj süresi ortalaması (sn); altıdan az ölçümde None."""
+    sureler = [t for d in pil_gecmisi["devirler"] if (t := pil_tam_sure(d))]
+    return (sum(sureler[:3]) / 3, sum(sureler[-3:]) / 3) if len(sureler) >= 6 else None
+
+
 def pil_dongusu():
+    pil_gecmisi_yukle()
+    onceki = None
     durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
     while True:
         try:
@@ -823,6 +904,12 @@ def pil_dongusu():
             pil = None
         mesaj = kulaklik_olayi(durum, pil)
         veri["pil"] = durum["pil"]
+        simdi = time.time()
+        if pil_takip(durum["pil"], simdi, onceki):
+            json_yaz(PIL_DOSYASI, pil_gecmisi)
+        onceki = simdi, durum["pil"]
+        if mesaj == "Pil azaldı" and (kalan := pil_kalan()):
+            mesaj = f"Pil: ~{tahmin_metni(kalan)}"
         if mesaj:
             gorunum["kulaklik"] = (mesaj, durum["pil"], time.monotonic() + KULAKLIK_SN)
         time.sleep(5)
@@ -2536,6 +2623,39 @@ def onizleme():
     assert rtss_oku(0xFFFFFFF0) is None  # RTSS'in izlemediği işlem
     assert vpn_mi("Ethernet 2 TAP-Windows Adapter V9") and vpn_mi("OpenVPN Data Channel Offload") and not vpn_mi("Ethernet Realtek")
     assert hiz_metni(12_400_000) == "12,4 MB/s" and hiz_metni(3400) == "3 KB/s"
+    onceki_gecmis = dict(pil_gecmisi)
+    pil_gecmisi.update(ornekler=[], devir=None, devirler=[])
+    son, an = None, 1_000_000.0
+
+    def pil_oynat(dakika, bas, bit, sarjda=False):  # 30 sn'de bir okuma
+        nonlocal son, an
+        for i in range(dakika * 2):
+            pil = (round(bas + (bit - bas) * i / (dakika * 2)), sarjda)
+            pil_takip(pil, an, son)
+            son, an = (an, pil), an + 30
+    pil_oynat(300, 80, 30)
+    assert round(pil_gecmisi["devir"]["acik"] / 60) == 300 and not pil_gecmisi["devir"]["sarjdan"]
+    veri["pil"] = (30, False)
+    assert abs(pil_kalan() / 3600 - 3) < 0.1  # 5 saatte %50 -> %30 üç saat
+    an += 36000  # kulaklık kapalıydı
+    pil_oynat(10, 30, 30)
+    assert round(pil_gecmisi["devir"]["acik"] / 60) == 309  # kapalı süre sayılmaz
+    pil_oynat(60, 30, 100, True)
+    assert len(pil_gecmisi["devirler"]) == 1 and pil_gecmisi["devir"] is None
+    veri["pil"] = (100, True)
+    assert pil_kalan() is None  # şarjdayken tahmin yok
+    pil_oynat(20, 100, 97)
+    veri["pil"] = (97, False)
+    assert pil_gecmisi["devir"]["sarjdan"] and 9 < pil_kalan() / 3600 < 11  # yeni kullanım kısa: öncekinin hızı
+    pil_oynat(300, 97, 47)
+    pil_oynat(5, 90, 90)  # panel kapalıyken şarj edilmiş
+    assert len(pil_gecmisi["devirler"]) == 2 and pil_gecmisi["devir"]["ilk"] == 90 and pil_gecmisi["devir"]["sarjdan"]
+    assert pil_sagligi() is None and len(pil_gecmisi["ornekler"]) < 160
+    pil_gecmisi["devirler"] = [{"bas": 0, "ilk": 100, "son": 50, "acik": s * 1800, "sarjdan": True} for s in (14, 14, 14, 12, 11, 10)]
+    assert [round(v / 3600) for v in pil_sagligi()] == [14, 11]
+    assert [tahmin_metni(v) for v in (60540, 4900, 100)] == ["17 sa", "1 sa 20 dk", "10 dk"]
+    pil_gecmisi.update(onceki_gecmis)
+    veri["pil"] = None
     import pencere
     assert pencere.tus_adlari("3: yenile   4: 3 günlük") == ("Yenile", "3 günlük") and pencere.tus_adlari("3: işlemler") == ("İşlemler", "")
     assert pencere.vurgu_rengi((0, 0, 0)) == pencere.YAZI and pencere.vurgu_rengi((100, 100, 100)) == "#ffffff"
@@ -2635,7 +2755,7 @@ def onizleme():
         veri["pil"] = pil
         resimler.append((ad, ciz(SAYFA_NO[sayfa_sistem], 5)))
     for ad, k in (("koptu", ("Bağlantı koptu", None)), ("baglandi", ("Kulaklık bağlandı", (67, False))),
-                  ("azaldi", ("Pil azaldı", (9, False))), ("sarj", ("Şarj oluyor", (100, True)))):
+                  ("azaldi", ("Pil: ~1 sa 20 dk", (9, False))), ("sarj", ("Şarj oluyor", (100, True)))):
         resimler.append((f"kulaklik_{ad}", ciz(SAYFA_NO[sayfa_haber], 0, kulaklik=k)))
     veri["mik_sessiz"] = True
     resimler.append(("mikrofon", ciz(SAYFA_NO[sayfa_haber], 0)))
