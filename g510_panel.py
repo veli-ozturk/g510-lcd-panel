@@ -18,7 +18,7 @@ from itertools import zip_longest
 import psutil
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
-SURUM = "2.0.0"
+SURUM = "2.0.1"
 GITHUB_DEPO = "veli-ozturk/g510-lcd-panel"
 DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LCD\x64\LogitechLcd.dll"
 LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"
@@ -861,6 +861,12 @@ def guncelleme_dongusu():
 _guncelleme_kilidi = threading.Lock()
 
 
+def exe_baslat(*komut):
+    """Exe'yi bağımsız kopya olarak başlatır. Bu değişken olmadan PyInstaller yeni kopyaya bu kopyanın geçici
+    klasörünü kullandırır; biz kapanınca klasör silinir ve sonradan yüklenen modüller (kontrol penceresi) bulunamaz."""
+    subprocess.Popen(komut, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+
+
 def guncelle():
     """Yeni exe'yi indirir, kendini değiştirmesi için onu --guncelleme-bitir ile başlatır ve kapanır."""
     if not getattr(sys, "frozen", False):
@@ -881,7 +887,7 @@ def guncelle():
             os.remove(yeni)
         with open(yeni, "wb") as f:
             f.write(icerik)
-        subprocess.Popen([yeni, "--guncelleme-bitir", sys.executable])
+        exe_baslat(yeni, "--guncelleme-bitir", sys.executable)
         cikis.set()
     finally:
         _guncelleme_kilidi.release()
@@ -898,7 +904,7 @@ def guncellemeyi_bitir(eski):
     else:
         print("güncelleme: eski exe değiştirilemedi")
         return
-    subprocess.Popen([eski, "--gizli"])
+    exe_baslat(eski, "--gizli")
 
 
 def rgb_hedef(t):
@@ -2406,6 +2412,7 @@ def otomatik_sayfa(simdi, sayfa, oto, medya, bosta, saniye, oyun=None):
 # ---------- ana döngü ----------
 
 def onizleme():
+    ayarlar.update(VARSAYILAN_AYARLAR, sehir=ayarlar["sehir"])  # testler kullanıcının ayarlarına bağlı olmasın
     # ölçüm iş parçacığı ilk saniyede uyuyor: oturum ve sayaç testleri onunla yarışmasın diye en başta
     global OYUN_DOSYASI, ANIM_DOSYASI, oturum
     gercek_dosyalar, gecici = (OYUN_DOSYASI, ANIM_DOSYASI), tempfile.mkdtemp()
@@ -2775,10 +2782,15 @@ def pencere_goster(*_):
 
 
 def pencere_dongusu():
-    """İlk açılışa kadar bekler; Tk o zamana dek yüklenmez."""
-    _k32.WaitForSingleObject(pencere_olayi, 0xFFFFFFFF)
-    import pencere
-    pencere.calistir(sys.modules[__name__])
+    """İlk açılışa kadar bekler; Tk o zamana dek yüklenmez. Pencere kurulamazsa sonraki tıklamada yeniden dener."""
+    while True:
+        _k32.WaitForSingleObject(pencere_olayi, 0xFFFFFFFF)
+        try:
+            import pencere
+            pencere.calistir(sys.modules[__name__])
+        except Exception as e:
+            print("pencere açılamadı:", type(e).__name__, e)
+            bildirimler.append(("G510 Panel", "Pencere açılamadı", str(e)))
 
 
 def yeni_exe_sil():
@@ -2914,8 +2926,7 @@ def main():
         rgb_kapat()
         simge.stop()
         if yeniden_baslat.is_set():
-            subprocess.Popen(([sys.executable] if getattr(sys, "frozen", False)
-                              else [sys.executable, os.path.abspath(__file__)]) + ["--gizli"])
+            exe_baslat(sys.executable, *([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]), "--gizli")
     os._exit(0)  # Tk'nin ana iş parçacığında silinmesini önler (pencere_dongusu)
 
 
