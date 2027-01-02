@@ -18,7 +18,7 @@ from itertools import zip_longest
 import psutil
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
-SURUM = "2.2.0"
+SURUM = "2.2.1"
 GITHUB_DEPO = "veli-ozturk/g510-lcd-panel"
 DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LCD\x64\LogitechLcd.dll"
 LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"
@@ -93,7 +93,7 @@ veri = {"cpu": 0, "cekirdek": [], "mhz": None, "gpu": None, "ram": 0, "disk": 0,
         "konum": None, "hava": None, "tahmin": None, "kur": None, "haberler": [], "oyun": None, "oyun_ikon": None,
         "ses": None,
         "mik_sessiz": False, "guncelleme": None, "cpu_isi": None, "kare": None, "oyun_basi": None,
-        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None, "sarj_sorunu": None,
+        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None, "pil_dolu": False, "sarj_sorunu": None,
         "sesler": [], "cihazlar": [], "on": None}  # sesler: (ad, %, sessiz mi); cihazlar: (kimlik, ad, varsayılan mı); on: öndeki exe
 VARSAYILAN_AYARLAR = {"rgb_mod": 0, "otomatik": True, "oyun_modu": True, "bildirim": True, "bosta_dk": BOSTA_SN // 60,
                      "ozel_renk": [100, 40, 0], "gizli_sayfalar": [], "isik_kurallari": [],  # kural: [exe adı, [r, g, b]]
@@ -740,14 +740,15 @@ class _Overlapped(ctypes.Structure):
 
 
 def pil_coz(y):
-    """ADC yanıtı -> (yüzde, şarjda mı); ölçüm geçersizse (kulaklık kapalı) None."""
+    """ADC yanıtı -> (ham yüzde, şarjda mı, doldu mu); ölçüm geçersizse (kulaklık kapalı) None.
+    Durum baytı (Linux hid-logitech-hidpp ile aynı): 1 pilde, 3 şarjda, 7 doldu."""
     if not y or not y[6] & 1:
         return None
-    mv = y[4] << 8 | y[5]
+    mv, durum = y[4] << 8 | y[5], (bool(y[6] & 2), y[6] & 7 == 7)
     for (v0, p0), (v1, p1) in zip(PIL_EGRISI, PIL_EGRISI[1:]):
         if mv <= v1:
-            return max(0, round(p0 + (p1 - p0) * (mv - v0) / (v1 - v0))), bool(y[6] & 2)
-    return 100, bool(y[6] & 2)
+            return max(0, round(p0 + (p1 - p0) * (mv - v0) / (v1 - v0))), *durum
+    return 100, *durum
 
 
 def g533_yolu():
@@ -823,7 +824,8 @@ def kulaklik_olayi(durum, pil):
 
 # ornekler: [an, %, şarjda mı]; devir: süren kullanım, devirler: şarja takılınca biten kullanımlar
 # {"bas": an, "ilk": %, "son": %, "acik": kulaklığın şarjsız açık kaldığı sn, "sarjdan": şarjdan çıkınca mı başladı}
-pil_gecmisi = {"ornekler": [], "devir": None, "devirler": []}
+# dolu: pil doluyken okunan ham yüzde; eğrinin %100'ü her pilde tutmuyor (kulaklık 4,19 V yerine 3,99 V'ta doluyor)
+pil_gecmisi = {"ornekler": [], "devir": None, "devirler": [], "dolu": None}
 PIL_ORNEK_SN = 300
 PIL_ORNEK_GUN = 8
 
@@ -832,6 +834,25 @@ def pil_gecmisi_yukle():
     j = json_oku(PIL_DOSYASI, {})
     if type(j) is dict and all(type(j.get(k)) is list for k in ("ornekler", "devirler")):
         pil_gecmisi.update({k: j.get(k) for k in pil_gecmisi})
+
+
+def pil_olcekle(ham):
+    """Ham okuma -> gösterilen (yüzde, şarjda mı): pilin kendi dolu değeri %100 sayılır. Şarjda gerilim yüksek
+    çıktığından kulaklık "doldu" demeden 100 yazılmaz."""
+    if not ham:
+        return None
+    yuzde, sarjda, dolu = ham
+    return 100 if dolu else min(round(yuzde * 100 / (pil_gecmisi["dolu"] or 100)), 99 if sarjda else 100), sarjda
+
+
+def pil_dolu_ogren(ham):
+    """Dolu pilin ham yüzdesini kaydeder; ilk öğrenişte eski kayıtları da yeni ölçeğe çevirir."""
+    g, yeni = pil_gecmisi, max(ham, 60)
+    if g["dolu"] is None:
+        for kayit, alanlar in [(o, (1,)) for o in g["ornekler"]] + [(d, ("ilk", "son")) for d in (*g["devirler"], g["devir"]) if d]:
+            for a in alanlar:
+                kayit[a] = min(round(kayit[a] * 100 / yeni), 100)
+    g["dolu"] = yeni
 
 
 def pil_takip(pil, simdi, onceki):
@@ -923,16 +944,23 @@ def sarj_izle(durum, pil, simdi):
 def pil_dongusu():
     sarj = {"okuma": [], "cikis": None, "kesinti": [], "sorun": None}
     pil_gecmisi_yukle()
-    onceki = None
+    onceki, dolu_okuma = None, 0
     durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
     while True:
         try:
-            pil = g533_pili()
+            ham = g533_pili()
         except Exception as e:
             print("pil:", e)
-            pil = None
+            ham = None
+        pil, dolu = pil_olcekle(ham), ham[2] if ham else veri["pil_dolu"]  # tek yanıtsız okuma durumu değiştirmesin
+        if ham:
+            dolu_okuma = dolu_okuma + 1 if dolu else 0
+        if ham and dolu_okuma >= 24:  # 2 dk: şarj kesilince gerilim biraz düşüp oturuyor
+            pil_dolu_ogren(ham[0])
         mesaj = kulaklik_olayi(durum, pil)
-        veri["pil"] = durum["pil"]
+        if dolu_okuma == 1 and durum["pil"] and not veri["pil_dolu"] and veri["pil"]:  # açılışta doluysa sessiz
+            mesaj = "Kulaklık doldu"
+        veri["pil"], veri["pil_dolu"] = durum["pil"], bool(durum["pil"] and dolu)
         simdi = time.time()
         if pil_takip(durum["pil"], simdi, onceki):
             json_yaz(PIL_DOSYASI, pil_gecmisi)
@@ -2657,7 +2685,13 @@ def onizleme():
     assert vpn_mi("Ethernet 2 TAP-Windows Adapter V9") and vpn_mi("OpenVPN Data Channel Offload") and not vpn_mi("Ethernet Realtek")
     assert hiz_metni(12_400_000) == "12,4 MB/s" and hiz_metni(3400) == "3 KB/s"
     onceki_gecmis = dict(pil_gecmisi)
-    pil_gecmisi.update(ornekler=[], devir=None, devirler=[])
+    pil_gecmisi.update(ornekler=[[0, 60, 0]], devir={"bas": 0, "ilk": 80, "son": 40, "acik": 0, "sarjdan": True}, devirler=[], dolu=None)
+    assert pil_olcekle((60, False, False)) == (60, False) and pil_olcekle((80, True, True)) == (100, True)
+    pil_dolu_ogren(80)
+    pil_dolu_ogren(80)  # eski kayıtlar yalnız bir kez çevrilir
+    assert pil_gecmisi["ornekler"][0][1] == 75 and (pil_gecmisi["devir"]["ilk"], pil_gecmisi["devir"]["son"]) == (100, 50)
+    assert pil_olcekle((60, False, False)) == (75, False) and pil_olcekle((93, True, False)) == (99, True) and pil_olcekle(None) is None
+    pil_gecmisi.update(ornekler=[], devir=None, devirler=[], dolu=None)
     son, an = None, 1_000_000.0
 
     def pil_oynat(dakika, bas, bit, sarjda=False):  # 30 sn'de bir okuma
@@ -2746,7 +2780,8 @@ def onizleme():
     ayarlar["bosta_dk"] = VARSAYILAN_AYARLAR["bosta_dk"]
     assert surum_sayi("v1.10") > surum_sayi("1.3.1") > surum_sayi("v1.3") > surum_sayi("v1.2")
     assert surum_sayi("v" + SURUM) == surum_sayi(SURUM)
-    assert pil_coz(bytes.fromhex("11ff070a0f4001")) == (67, False) and pil_coz(bytes.fromhex("11ff070a106803")) == (100, True)
+    assert pil_coz(bytes.fromhex("11ff070a0f4001")) == (67, False, False) and pil_coz(bytes.fromhex("11ff070a106803")) == (100, True, False)
+    assert pil_coz(bytes.fromhex("11ff070a0f9807")) == (80, True, True)  # dolu
     durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
     for pil, beklenen in (((67, False), None), (None, None), ((67, False), None),  # açılış ve tek kayıp sessiz
                           (None, None), (None, "Bağlantı koptu"), (None, None), ((66, False), "Kulaklık bağlandı"),
@@ -2755,7 +2790,7 @@ def onizleme():
         assert kulaklik_olayi(durum, pil) == beklenen, (pil, beklenen, durum)
     durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
     assert [kulaklik_olayi(durum, p) for p in (None, None, (50, False))] == [None, None, "Kulaklık bağlandı"]
-    assert pil_coz(bytes.fromhex("11ff070a0c0001")) == (0, False) and pil_coz(bytes(20)) is None and pil_coz(None) is None
+    assert pil_coz(bytes.fromhex("11ff070a0c0001")) == (0, False, False) and pil_coz(bytes(20)) is None and pil_coz(None) is None
     assert bildirim_rengi("WhatsApp") == BILDIRIM_RENKLERI["whatsapp"] and bildirim_rengi("Foo") == (100, 100, 100)
     assert tam_ekran_oyun() is None or isinstance(tam_ekran_oyun()[0], str)
     ikon = oyun_ikonu(r"C:\Windows\System32\notepad.exe")

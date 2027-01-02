@@ -672,7 +672,7 @@ class Pencere:
             devir, kalan = gecmis["devir"], g.pil_kalan()
             self.c.itemconfigure(baslik, text="Son şarjdan beri kullanım" if devir and devir["sarjdan"] else "Takip başladığından beri kullanım")
             self.c.itemconfigure(kullanim, text=g.sure_metni(devir["acik"]) if devir else "–")
-            self.c.itemconfigure(kalan_yazi, text=g.tahmin_metni(kalan) if kalan else "şarj oluyor" if g.veri["pil"] and g.veri["pil"][1]
+            self.c.itemconfigure(kalan_yazi, text=g.tahmin_metni(kalan) if kalan else "doldu" if g.veri["pil_dolu"] else "şarj oluyor" if g.veri["pil"] and g.veri["pil"][1]
                                  else "ölçülüyor" if g.veri["pil"] else "–", fill=YAZI if kalan else SOLUK)
             anahtar = len(gecmis["ornekler"]), gecmis["ornekler"][-1:], int(simdi // 600)
             if anahtar != self.pil_cizilen:
@@ -798,7 +798,7 @@ class Pencere:
         renk = ALARM if pil and not pil[1] and yuzde <= g.PIL_UYARI[0] else YAZI
         self.c.itemconfigure(self.pil_yuzde, text=f"%{yuzde}" if pil else "–", fill=renk if pil else SOLUK)
         sorun = g.veri["sarj_sorunu"] if pil and pil[1] else None
-        self.c.itemconfigure(self.pil_durum, fill=ALARM if sorun else SOLUK, text=g.SARJ_UYARILARI[sorun] if sorun else "kapalı ya da takılı değil" if not pil else "şarj oluyor" if pil[1]
+        self.c.itemconfigure(self.pil_durum, fill=ALARM if sorun else SOLUK, text=g.SARJ_UYARILARI[sorun] if sorun else "kapalı ya da takılı değil" if not pil else "doldu, fişi çekebilirsin" if g.veri["pil_dolu"] else "şarj oluyor" if pil[1]
                              else f"yaklaşık {g.tahmin_metni(kalan)} kaldı" if (kalan := g.pil_kalan())
                              else "şarj et" if renk == ALARM else "bağlı")
         for i, b in enumerate(self.pil_bolme):
