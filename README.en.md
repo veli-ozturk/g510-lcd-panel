@@ -60,7 +60,7 @@ of the keyboard lighting, and the 4 keys below it can be clicked.
 - **Sayaç (Timer):** countdown; when it ends the LCD says so and the keyboard flashes
 - **Oyunlar (Games):** play time, FPS and temperatures of games played for over 5 minutes
 - **Kulaklık (Headset):** G533 estimated time left, use since the last charge, 7-day battery graph, charge history and,
-  after six discharge cycles, battery health
+  after six discharge cycles, battery health; warns when the headset is plugged in but not actually charging
 - **Tuşlar (Keys):** the G1–G18 × M1–M3 assignments of your LGS profile, laid out like the keyboard
 - **Ayarlar (Settings):** automatic switching, game mode, notifications, idle animation, city, updates
 

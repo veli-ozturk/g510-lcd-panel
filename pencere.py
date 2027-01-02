@@ -797,7 +797,8 @@ class Pencere:
         yuzde = pil[0] if pil else 0
         renk = ALARM if pil and not pil[1] and yuzde <= g.PIL_UYARI[0] else YAZI
         self.c.itemconfigure(self.pil_yuzde, text=f"%{yuzde}" if pil else "–", fill=renk if pil else SOLUK)
-        self.c.itemconfigure(self.pil_durum, text="kapalı ya da takılı değil" if not pil else "şarj oluyor" if pil[1]
+        sorun = g.veri["sarj_sorunu"] if pil and pil[1] else None
+        self.c.itemconfigure(self.pil_durum, fill=ALARM if sorun else SOLUK, text=g.SARJ_UYARILARI[sorun] if sorun else "kapalı ya da takılı değil" if not pil else "şarj oluyor" if pil[1]
                              else f"yaklaşık {g.tahmin_metni(kalan)} kaldı" if (kalan := g.pil_kalan())
                              else "şarj et" if renk == ALARM else "bağlı")
         for i, b in enumerate(self.pil_bolme):

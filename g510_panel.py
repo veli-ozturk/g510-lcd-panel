@@ -18,7 +18,7 @@ from itertools import zip_longest
 import psutil
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
-SURUM = "2.1.0"
+SURUM = "2.2.0"
 GITHUB_DEPO = "veli-ozturk/g510-lcd-panel"
 DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LCD\x64\LogitechLcd.dll"
 LED_DLL = r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"
@@ -93,7 +93,7 @@ veri = {"cpu": 0, "cekirdek": [], "mhz": None, "gpu": None, "ram": 0, "disk": 0,
         "konum": None, "hava": None, "tahmin": None, "kur": None, "haberler": [], "oyun": None, "oyun_ikon": None,
         "ses": None,
         "mik_sessiz": False, "guncelleme": None, "cpu_isi": None, "kare": None, "oyun_basi": None,
-        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None,
+        "ag_hiz": None, "gecikme": None, "ag_ip": None, "vpn": False, "pil": None, "sarj_sorunu": None,
         "sesler": [], "cihazlar": [], "on": None}  # sesler: (ad, %, sessiz mi); cihazlar: (kimlik, ad, varsayılan mı); on: öndeki exe
 VARSAYILAN_AYARLAR = {"rgb_mod": 0, "otomatik": True, "oyun_modu": True, "bildirim": True, "bosta_dk": BOSTA_SN // 60,
                      "ozel_renk": [100, 40, 0], "gizli_sayfalar": [], "isik_kurallari": [],  # kural: [exe adı, [r, g, b]]
@@ -892,7 +892,36 @@ def pil_sagligi():
     return (sum(sureler[:3]) / 3, sum(sureler[-3:]) / 3) if len(sureler) >= 6 else None
 
 
+SARJ_BEKLE_SN = 1800  # şarjdayken bu sürede en az %2 yükselmeli
+SARJ_UYARILARI = {"yükselmiyor": "Şarj yükselmiyor, kabloyu kontrol et", "kesiliyor": "Şarj kesilip geliyor, kabloyu kontrol et"}
+
+
+def sarj_izle(durum, pil, simdi):
+    """Şarj sorununu döndürür: "yükselmiyor", "kesiliyor" ya da None.
+    durum: {"okuma": [(an, %)] kesintisiz şarj okumaları, "cikis": fişin çıktığı an, "kesinti": [anlar], "sorun": son sonuç}"""
+    if not pil or not pil[1]:
+        if durum["okuma"]:
+            durum.update(okuma=[], cikis=simdi)
+        if durum["cikis"] and simdi - durum["cikis"] > 120:  # kullanıcı fişi çekti
+            durum.update(cikis=None, kesinti=[], sorun=None)
+        return durum["sorun"]
+    if durum["cikis"]:
+        durum["kesinti"].append(simdi)
+        durum.update(cikis=None, sorun=None)
+    durum["kesinti"] = [t for t in durum["kesinti"] if simdi - t < 900]
+    durum["okuma"] = [o for o in durum["okuma"] if simdi - o[0] <= SARJ_BEKLE_SN + 300] + [(simdi, pil[0])]
+    if len(durum["kesinti"]) >= 3:
+        durum["sorun"] = "kesiliyor"
+    else:
+        eski = [y for t, y in durum["okuma"] if simdi - t >= SARJ_BEKLE_SN]
+        yeni = [y for t, y in durum["okuma"] if simdi - t < 300]
+        durum["sorun"] = ("yükselmiyor" if eski and pil[0] < 90  # dolmaya yakın yükseliş zaten yavaşlar
+                          and sum(yeni) / len(yeni) - sum(eski) / len(eski) < 2 else None)
+    return durum["sorun"]
+
+
 def pil_dongusu():
+    sarj = {"okuma": [], "cikis": None, "kesinti": [], "sorun": None}
     pil_gecmisi_yukle()
     onceki = None
     durum = {"bagli": None, "kayip": 0, "pil": None, "uyari": 101}
@@ -908,6 +937,10 @@ def pil_dongusu():
         if pil_takip(durum["pil"], simdi, onceki):
             json_yaz(PIL_DOSYASI, pil_gecmisi)
         onceki = simdi, durum["pil"]
+        sorun = sarj_izle(sarj, durum["pil"], time.monotonic())
+        if sorun and sorun != veri["sarj_sorunu"]:
+            bildirimler.append(("Kulaklık", SARJ_UYARILARI[sorun], ""))
+        veri["sarj_sorunu"] = sorun
         if mesaj == "Pil azaldı" and (kalan := pil_kalan()):
             mesaj = f"Pil: ~{tahmin_metni(kalan)}"
         if mesaj:
@@ -2655,6 +2688,22 @@ def onizleme():
     assert [round(v / 3600) for v in pil_sagligi()] == [14, 11]
     assert [tahmin_metni(v) for v in (60540, 4900, 100)] == ["17 sa", "1 sa 20 dk", "10 dk"]
     pil_gecmisi.update(onceki_gecmis)
+
+    def sarj_oynat(*bolumler):  # (dakika, ilk %, son %, şarjda mı); 5 sn'de bir okuma, çıkan farklı sonuçlar
+        durum, an, sonuclar = {"okuma": [], "cikis": None, "kesinti": [], "sorun": None}, 0, [None]
+        for dakika, bas, bit, sarjda in bolumler:
+            n = round(dakika * 12)
+            for i in range(n):
+                an += 5
+                s = sarj_izle(durum, (round(bas + (bit - bas) * i / n), sarjda), an)
+                if s != sonuclar[-1]:
+                    sonuclar.append(s)
+        return sonuclar
+    assert sarj_oynat((120, 30, 95, True), (60, 95, 97, True)) == [None]  # normal şarj
+    assert sarj_oynat((29, 57, 57, True)) == [None] and sarj_oynat((60, 57, 58, True)) == [None, "yükselmiyor"]
+    assert sarj_oynat((60, 57, 57, True), (0.5, 54, 54, False), (40, 57, 90, True)) == [None, "yükselmiyor", None]  # kablo değişti
+    assert sarj_oynat(*[(2, 57, 57, True), (0.2, 54, 54, False)] * 4, (1, 57, 57, True))[1] == "kesiliyor"
+    assert sarj_oynat((60, 57, 57, True), (5, 54, 53, False))[-1] is None and sarj_oynat((90, 96, 96, True)) == [None]
     veri["pil"] = None
     import pencere
     assert pencere.tus_adlari("3: yenile   4: 3 günlük") == ("Yenile", "3 günlük") and pencere.tus_adlari("3: işlemler") == ("İşlemler", "")

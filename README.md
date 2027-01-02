@@ -59,7 +59,7 @@ Tepsi simgesine tıklayınca ya da exe yeniden açılınca gelir. Üstteki ekran
 - **Sayaç:** geri sayım; süre dolunca LCD'de yazar, klavye yanıp söner
 - **Oyunlar:** 5 dakikadan uzun oynanan oyunların süresi, FPS'i ve sıcaklıkları
 - **Kulaklık:** G533'ün tahmini kalan süresi, son şarjdan beri kullanımı, 7 günlük pil grafiği, şarj geçmişi ve
-  altı kullanımdan sonra pil sağlığı
+  altı kullanımdan sonra pil sağlığı; şarj yükselmiyorsa ya da kesilip geliyorsa uyarır
 - **Tuşlar:** LGS profilindeki G1–G18 × M1–M3 atamaları, klavyedeki dizilişiyle
 - **Ayarlar:** otomatik geçiş, oyun modu, bildirimler, boşta animasyon, şehir, güncelleme
 
